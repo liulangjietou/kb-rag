@@ -279,6 +279,9 @@ public class KbProperties {
 
         /** Connect and read budget of one connector call. */
         private int fetchTimeoutMs = 30000;
+
+        /** 远端对象消失且全量列举未截断时，是否自动将绑定文档移入知识库回收站（默认关闭保持弱绑定兼容）。 */
+        private boolean trashOnVanished = false;
     }
 
     /**
@@ -979,7 +982,7 @@ public class KbProperties {
          * 的格式与生产不同（html 此前就只写进了 yml，测试里一直是被拒的）。
          */
         private List<String> allowedExtensions =
-                List.of("pdf", "docx", "txt", "md", "sql", "xlsx", "csv", "html", "htm",
+                List.of("pdf", "docx", "pptx", "txt", "md", "sql", "xlsx", "csv", "html", "htm",
                         "png", "jpg", "jpeg", "webp", "bmp", "gif");
     }
 
@@ -1113,8 +1116,14 @@ public class KbProperties {
         /** Query rewrite default; off because it costs a model call on every search. */
         private boolean rewriteEnabled = false;
 
+        /** 多轮对话存在历史消息且已配置对话模型时，默认自动开启指代消解改写。 */
+        private boolean multiTurnRewriteEnabled = true;
+
         /** Hard timeout of the query rewrite stage in milliseconds. */
         private long rewriteTimeoutMs = 800L;
+
+        /** 多轮对话指代消解的超时预算（毫秒），避免公有云模型下 800ms 频繁降级。 */
+        private long multiTurnRewriteTimeoutMs = 2000L;
 
         /** Time to live of a rewrite cache entry in minutes. */
         private int rewriteCacheTtlMinutes = 10;

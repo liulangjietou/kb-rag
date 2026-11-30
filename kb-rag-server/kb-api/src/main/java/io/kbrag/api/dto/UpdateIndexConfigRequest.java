@@ -12,6 +12,7 @@ import io.kbrag.domain.model.ParentChildParams;
 import io.kbrag.domain.service.FixedLengthTextSplitter;
 import io.kbrag.domain.service.HeadingTextSplitter;
 import io.kbrag.domain.service.SeparatorTextSplitter;
+import io.kbrag.domain.service.TableRowTextSplitter;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import org.apache.commons.lang3.StringUtils;
@@ -281,9 +282,10 @@ public record UpdateIndexConfigRequest(
                         + "strategy, not " + strategy);
             }
             config.splitStrategyByExtOrEmpty().forEach((ext, override) -> {
-                if (!FixedLengthTextSplitter.STRATEGY_CODE.equals(override)) {
-                    throw BizException.invalidParam("parent_child splitting supports only the fixed_length "
-                            + "strategy, not " + override + " in split_strategy_by_ext for " + ext);
+                if (!FixedLengthTextSplitter.STRATEGY_CODE.equals(override)
+                        && !TableRowTextSplitter.STRATEGY_CODE.equals(override)) {
+                    throw BizException.invalidParam("parent_child splitting supports only fixed_length or "
+                            + "table_row in split_strategy_by_ext, not " + override + " for " + ext);
                 }
             });
         }

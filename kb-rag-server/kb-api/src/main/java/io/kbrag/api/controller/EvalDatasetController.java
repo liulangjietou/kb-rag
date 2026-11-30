@@ -1,13 +1,17 @@
 package io.kbrag.api.controller;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.kbrag.api.annotation.AuditedOperation;
 import io.kbrag.api.annotation.RequiresPermission;
 import io.kbrag.api.dto.CreateEvalDatasetRequest;
+import io.kbrag.api.dto.EvalCaseRequest;
+import io.kbrag.api.dto.EvalCaseResponse;
 import io.kbrag.api.dto.EvalDatasetResponse;
 import io.kbrag.api.dto.ImportDemoEvalDatasetResponse;
 import io.kbrag.app.auth.KbResourceGuard;
 import io.kbrag.app.eval.EvalDatasetService;
 import io.kbrag.app.eval.EvalDemoImportService;
+import io.kbrag.app.eval.EvalSyntheticCaseService;
 import io.kbrag.common.api.Result;
 import io.kbrag.domain.constant.PermissionCodes;
 import io.kbrag.domain.entity.EvalDataset;
@@ -19,6 +23,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -35,6 +40,7 @@ public class EvalDatasetController {
 
     private final EvalDatasetService evalDatasetService;
     private final EvalDemoImportService evalDemoImportService;
+    private final EvalSyntheticCaseService evalSyntheticCaseService;
     private final KbResourceGuard kbResourceGuard;
 
     /**
@@ -110,4 +116,51 @@ public class EvalDatasetController {
         evalDatasetService.delete(datasetId);
         return Result.success(null);
     }
+
+    /** 导出评测集全部未废弃用例（JSON 列表）。 */
+    @GetMapping("/api/v1/eval-datasets/{datasetId}/export")
+    @RequiresPermission(PermissionCodes.EVAL_READ)
+    public Result<List<EvalCaseResponse>> exportCases(@PathVariable String datasetId) {
+        kbResourceGuard.requireDatasetAccess(datasetId);
+        return Result.success(evalDatasetService.exportCases(datasetId).stream()
+                .map(EvalCaseResponse::from).toList());
+    }
+
+    /** 批量导入评测用例（最多 500 条）。 */
+    @PostMapping("/api/v1/eval-datasets/{datasetId}/cases/batch-import")
+    @RequiresPermission(PermissionCodes.EVAL_WRITE)
+    @AuditedOperation(module = "EVAL", action = "BATCH_IMPORT", targetType = "EVAL_DATASET", targetId = "#datasetId")
+    public Result<BatchImportResponse> batchImport(@PathVariable String datasetId,
+                                                   @Valid @RequestBody BatchImportRequest request) {
+        kbResourceGuard.requireDatasetAccess(datasetId);
+        List<EvalCaseResponse> imported = evalDatasetService.batchImportCases(datasetId,
+                        request.cases().stream().map(EvalCaseRequest::toCommand).toList())
+                .stream().map(EvalCaseResponse::from).toList();
+        return Result.success(new BatchImportResponse(imported.size(), imported));
+    }
+
+    /** 基于知识库现有分片，由对话模型辅助生成候选评测用例草稿（不自动落库）。 */
+    @PostMapping("/api/v1/kb/{kbId}/eval-datasets/generate-drafts")
+    @RequiresPermission(PermissionCodes.EVAL_WRITE)
+    public Result<List<SyntheticDraftResponse>> generateDrafts(
+            @PathVariable String kbId,
+            @RequestParam(name = "count", defaultValue = "5") int count) {
+        kbResourceGuard.requireKb(kbId);
+        return Result.success(evalSyntheticCaseService.generateDrafts(kbId, count).stream()
+                .map(draft -> new SyntheticDraftResponse(draft.query(), draft.expectedAnswer(),
+                        draft.anchorType(), draft.docId(), draft.chunkId(), draft.span()))
+                .toList());
+    }
+
+    public record BatchImportRequest(@jakarta.validation.constraints.NotEmpty List<@Valid EvalCaseRequest> cases) { }
+
+    public record BatchImportResponse(@JsonProperty("imported_count") int importedCount,
+                                      List<EvalCaseResponse> cases) { }
+
+    public record SyntheticDraftResponse(String query,
+                                         @JsonProperty("expected_answer") String expectedAnswer,
+                                         @JsonProperty("anchor_type") String anchorType,
+                                         @JsonProperty("doc_id") String docId,
+                                         @JsonProperty("chunk_id") String chunkId,
+                                         String span) { }
 }

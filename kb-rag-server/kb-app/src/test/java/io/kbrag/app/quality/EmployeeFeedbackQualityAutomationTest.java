@@ -9,6 +9,7 @@ import io.kbrag.common.util.JsonUtil;
 import io.kbrag.domain.entity.EmployeeConversationRun;
 import io.kbrag.domain.enums.FeedbackVerdict;
 import io.kbrag.domain.model.AppConfigSnapshot;
+import io.kbrag.domain.model.EmployeeCitation;
 import io.kbrag.domain.model.EmployeeRunTarget;
 import io.kbrag.domain.model.KbRef;
 import org.junit.jupiter.api.AfterEach;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -118,5 +120,33 @@ class EmployeeFeedbackQualityAutomationTest {
         assertTrue(message.contains("kbId=kb-a"));
         assertTrue(message.contains("runId=run-1"));
         assertNotNull(error.getThrowableProxy());
+    }
+
+    @Test
+    void shouldNarrowToCitedKbsWhenCurrentCitationsPresent() {
+        when(configService.autoIssueFromEmployeeBadEnabled()).thenReturn(true);
+        EmployeeCitation current = new EmployeeCitation("doc-1", "dv-1", "ck-1", "kb-a",
+                "policy.pdf", "1.0", null, null, null, 1, 1, "content", false);
+        EmployeeCitation inherited = new EmployeeCitation("doc-2", "dv-2", "ck-2", "kb-b",
+                "other.pdf", "1.0", null, null, null, 1, 1, "old", true);
+        run.setReferencesJson(JsonUtil.toJson(List.of(current, inherited)));
+        run.setReadSemanticsJson(JsonUtil.toJson(Map.of("routed_kb_ids", List.of("kb-a", "kb-b"))));
+
+        automation.onFeedbackSaved(run);
+
+        verify(issueCreator).createIfAbsent(run, "kb-a", "av-1");
+        verifyNoMoreInteractions(issueCreator);
+    }
+
+    @Test
+    void shouldFallbackToRoutedKbsWhenNoCurrentCitationsPresent() {
+        when(configService.autoIssueFromEmployeeBadEnabled()).thenReturn(true);
+        run.setReferencesJson("[]");
+        run.setReadSemanticsJson(JsonUtil.toJson(Map.of("routed_kb_ids", List.of("kb-b"))));
+
+        automation.onFeedbackSaved(run);
+
+        verify(issueCreator).createIfAbsent(run, "kb-b", "av-1");
+        verifyNoMoreInteractions(issueCreator);
     }
 }

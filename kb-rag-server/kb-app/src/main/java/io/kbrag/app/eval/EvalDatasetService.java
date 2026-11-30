@@ -201,6 +201,40 @@ public class EvalDatasetService {
         return evalCase;
     }
 
+    /** 批量导入评测用例（最多 500 条），同一事务内推进集合修订号与计数。 */
+    @Transactional(rollbackFor = Exception.class)
+    public List<EvalCase> batchImportCases(String datasetId, List<EvalCaseCommand> commands) {
+        if (CollectionUtils.isEmpty(commands)) {
+            throw BizException.invalidParam("导入用例列表不能为空");
+        }
+        if (commands.size() > 500) {
+            throw BizException.invalidParam("单次批量导入最多支持 500 条用例");
+        }
+        EvalDataset dataset = require(datasetId);
+        List<EvalCase> created = new ArrayList<>(commands.size());
+        for (EvalCaseCommand command : commands) {
+            validate(command);
+            EvalCase evalCase = new EvalCase();
+            evalCase.setCaseId(bizIdGenerator.evalCaseId());
+            evalCase.setDatasetId(datasetId);
+            applyCommand(evalCase, command, CaseSource.MANUAL);
+            evalCaseMapper.insert(evalCase);
+            created.add(evalCase);
+        }
+        bumpRevision(dataset, created.size());
+        log.info("evaluation cases batch imported, datasetId={}, count={}", datasetId, created.size());
+        return created;
+    }
+
+    /** 导出评测集全部未废弃用例（按创建顺序），供版本留档或跨环境迁移。 */
+    public List<EvalCase> exportCases(String datasetId) {
+        require(datasetId);
+        return evalCaseMapper.selectList(new LambdaQueryWrapper<EvalCase>()
+                .eq(EvalCase::getDatasetId, datasetId)
+                .ne(EvalCase::getStatus, CaseStatus.DEPRECATED)
+                .orderByAsc(EvalCase::getId));
+    }
+
     /**
      * Pages the cases of a data set.
      *

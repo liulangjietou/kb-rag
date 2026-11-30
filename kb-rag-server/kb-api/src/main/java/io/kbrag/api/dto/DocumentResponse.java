@@ -7,6 +7,7 @@ import io.kbrag.domain.enums.DocVisibility;
 import io.kbrag.domain.enums.PublishStatus;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * Document view.
@@ -57,7 +58,8 @@ public record DocumentResponse(
         @JsonProperty("version_id") String versionId,
         String version,
         Boolean duplicated,
-        @JsonProperty("duplicate_of_doc_id") String duplicateOfDocId) {
+        @JsonProperty("duplicate_of_doc_id") String duplicateOfDocId,
+        @JsonProperty("tag_ids") List<String> tagIds) {
 
     private static final int STALE = 1;
 
@@ -110,7 +112,8 @@ public record DocumentResponse(
                 versionId,
                 version,
                 duplicated,
-                duplicateOfDocId);
+                duplicateOfDocId,
+                entity.tagIdList());
     }
 
     private static String iso(LocalDateTime value) {

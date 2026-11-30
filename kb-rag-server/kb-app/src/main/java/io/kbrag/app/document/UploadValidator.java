@@ -52,6 +52,7 @@ public class UploadValidator {
     private static final Map<String, byte[]> MAGIC_BY_EXTENSION = Map.of(
             "pdf", MAGIC_PDF,
             "docx", MAGIC_ZIP,
+            "pptx", MAGIC_ZIP,
             "xlsx", MAGIC_ZIP,
             "png", MAGIC_PNG,
             "jpg", MAGIC_JPEG,

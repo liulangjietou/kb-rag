@@ -3,11 +3,14 @@ package io.kbrag.app.document;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.core.type.TypeReference;
 import io.kbrag.app.index.IndexPipelineService;
 import io.kbrag.app.kb.KnowledgeBaseService;
 import io.kbrag.common.exception.BizException;
 import io.kbrag.common.constant.KbConstants;
 import io.kbrag.common.util.HashUtil;
+import io.kbrag.common.util.JsonUtil;
+import io.kbrag.domain.constant.ChunkMetadataKeys;
 import io.kbrag.domain.entity.Annotation;
 import io.kbrag.domain.entity.Chunk;
 import io.kbrag.domain.entity.Document;
@@ -31,16 +34,21 @@ import io.kbrag.domain.service.VersionFingerprintFactory;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.ByteArrayInputStream;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Document intake and read models.
@@ -65,9 +73,13 @@ public class DocumentService {
     private static final String OBJECT_KEY_TEMPLATE = "kb/%s/doc/%s/%s/original.%s";
     private static final String CONTENT_TYPE_OCTET_STREAM = "application/octet-stream";
     private static final int NOT_STALE = 0;
+    private static final int STALE = 1;
     private static final int DISABLED = 0;
     private static final int NOT_TRASHED = 0;
     private static final int REVIEW_REQUIRED = 1;
+    private static final int MAX_TAG_COUNT = 20;
+    private static final int MAX_TAG_LENGTH = 64;
+    private static final Duration DOWNLOAD_URL_TTL = Duration.ofMinutes(30);
     private static final String WEB_SOURCE_EXISTS = "EXISTS (SELECT 1 FROM t_kb_web_source ws "
             + "WHERE ws.kb_id = t_kb_document.kb_id AND ws.doc_id = t_kb_document.doc_id)";
     private static final String EXTERNAL_SOURCE_EXISTS = "EXISTS (SELECT 1 FROM t_kb_ext_source_item si "
@@ -349,6 +361,10 @@ public class DocumentService {
         }
         wrapper.ge(filter.updatedFrom() != null, Document::getUpdatedAt, filter.updatedFrom());
         wrapper.le(filter.updatedTo() != null, Document::getUpdatedAt, filter.updatedTo());
+        if (filter.configStale() != null) {
+            wrapper.eq(Document::getConfigStale, filter.configStale() ? STALE : NOT_STALE);
+        }
+        wrapper.eq(filter.fileExt() != null, Document::getFileExt, filter.fileExt());
         applySourceFilter(wrapper, filter.source());
         return documentMapper.selectPage(new Page<>(page, size), wrapper);
     }
@@ -383,18 +399,95 @@ public class DocumentService {
      * @return page of chunk views
      */
     public IPage<ChunkView> chunks(String docId, long page, long size) {
+        return chunks(docId, null, null, page, size);
+    }
+
+    /** 按文档当前激活版本分页查询分片，支持正文关键词与启用状态筛选。 */
+    public IPage<ChunkView> chunks(String docId, String keyword, Integer enabled, long page, long size) {
         Document document = require(docId);
         String versionId = document.getCurrentVersionId() != null
                 ? document.getCurrentVersionId()
                 : latestVersionId(docId);
-        IPage<Chunk> chunks = chunkMapper.selectPage(new Page<>(page, size),
-                new LambdaQueryWrapper<Chunk>()
-                        .eq(Chunk::getDocId, docId)
-                        .eq(Chunk::getDocumentVersionId, versionId)
-                        .orderByAsc(Chunk::getSeq));
+        LambdaQueryWrapper<Chunk> wrapper = new LambdaQueryWrapper<Chunk>()
+                .eq(Chunk::getDocId, docId)
+                .eq(Chunk::getDocumentVersionId, versionId)
+                .eq(enabled != null, Chunk::getEnabled, enabled)
+                .orderByAsc(Chunk::getSeq);
+        if (StringUtils.isNotBlank(keyword)) {
+            String escaped = keyword.trim().replace("!", "!!").replace("%", "!%").replace("_", "!_");
+            wrapper.apply("content LIKE {0} ESCAPE '!'", "%" + escaped + "%");
+        }
+        IPage<Chunk> chunks = chunkMapper.selectPage(new Page<>(page, size), wrapper);
         Map<String, List<String>> disabledChildren = disabledChildrenOf(versionId);
         return chunks.convert(chunk -> new ChunkView(chunk,
                 disabledChildren.getOrDefault(chunk.getChunkId(), List.of())));
+    }
+
+    /** 签发当前激活（或最新）版本原文件的限时预签名下载链接。 */
+    public DownloadUrlView downloadUrl(String docId) {
+        Document document = require(docId);
+        String versionId = document.getCurrentVersionId() != null
+                ? document.getCurrentVersionId()
+                : latestVersionId(docId);
+        DocumentVersion version = documentVersionMapper.selectOne(new LambdaQueryWrapper<DocumentVersion>()
+                .eq(DocumentVersion::getVersionId, versionId)
+                .last("limit 1"));
+        if (version == null || StringUtils.isBlank(version.getMinioObject())) {
+            throw BizException.notFound("原文件不存在或未上传到对象存储");
+        }
+        String url = objectStorage.presignedUrl(version.getMinioObject(), DOWNLOAD_URL_TTL);
+        return new DownloadUrlView(url, document.getFileName(), document.getFileExt(), document.getFileSize());
+    }
+
+    /** 更新文档标签并同步当前激活版本分片的 metadata.tag_ids，确保检索引擎 tag_ids 过滤立即可用。 */
+    @Transactional(rollbackFor = Exception.class)
+    public Document updateTags(String docId, List<String> rawTagIds) {
+        Document document = require(docId);
+        List<String> normalized = normalizeTagIds(rawTagIds);
+        document.setTagIds(normalized.isEmpty() ? null : JsonUtil.toJson(normalized));
+        documentMapper.updateById(document);
+        String versionId = document.getCurrentVersionId();
+        if (StringUtils.isNotBlank(versionId)) {
+            List<Chunk> chunks = chunkMapper.selectList(new LambdaQueryWrapper<Chunk>()
+                    .eq(Chunk::getDocId, docId)
+                    .eq(Chunk::getDocumentVersionId, versionId));
+            for (Chunk chunk : chunks) {
+                Map<String, Object> metadata = StringUtils.isBlank(chunk.getMetadata())
+                        ? new LinkedHashMap<>()
+                        : new LinkedHashMap<>(JsonUtil.parse(chunk.getMetadata(), new TypeReference<>() {}));
+                if (normalized.isEmpty()) {
+                    metadata.remove(ChunkMetadataKeys.TAG_IDS);
+                } else {
+                    metadata.put(ChunkMetadataKeys.TAG_IDS, normalized);
+                }
+                chunk.setMetadata(metadata.isEmpty() ? null : JsonUtil.toJson(metadata));
+                chunkMapper.updateById(chunk);
+            }
+            submitAfterCommit(versionId, DocumentVersionPlanner.Reuse.none());
+        }
+        log.info("document tags updated, docId={}, tagCount={}", docId, normalized.size());
+        return document;
+    }
+
+    private List<String> normalizeTagIds(List<String> rawTagIds) {
+        if (CollectionUtils.isEmpty(rawTagIds)) {
+            return List.of();
+        }
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String tag : rawTagIds) {
+            if (StringUtils.isBlank(tag)) {
+                continue;
+            }
+            String trimmed = tag.trim();
+            if (trimmed.length() > MAX_TAG_LENGTH) {
+                throw BizException.invalidParam("单个标签长度不能超过 " + MAX_TAG_LENGTH + " 个字符");
+            }
+            normalized.add(trimmed);
+        }
+        if (normalized.size() > MAX_TAG_COUNT) {
+            throw BizException.invalidParam("单篇文档最多绑定 " + MAX_TAG_COUNT + " 个标签");
+        }
+        return new ArrayList<>(normalized);
     }
 
     /**
@@ -573,5 +666,9 @@ public class DocumentService {
      * @param disabledChildIds children of this chunk that are excluded from retrieval, empty for a child
      */
     public record ChunkView(Chunk chunk, List<String> disabledChildIds) {
+    }
+
+    /** 原文件受控下载信息。 */
+    public record DownloadUrlView(String url, String fileName, String fileExt, Long fileSize) {
     }
 }

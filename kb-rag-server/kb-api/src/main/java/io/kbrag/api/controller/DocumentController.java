@@ -1,5 +1,6 @@
 package io.kbrag.api.controller;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.kbrag.api.annotation.AuditedOperation;
 import io.kbrag.api.annotation.RequiresPermission;
 import io.kbrag.api.dto.ChunkResponse;
@@ -38,6 +39,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -117,13 +119,16 @@ public class DocumentController {
             @RequestParam(name = "source", required = false) String source,
             @RequestParam(name = "updated_from", required = false) String updatedFrom,
             @RequestParam(name = "updated_to", required = false) String updatedTo,
+            @RequestParam(name = "config_stale", required = false) Boolean configStale,
+            @RequestParam(name = "file_ext", required = false) String fileExt,
             @RequestParam(name = "page", defaultValue = "" + DEFAULT_PAGE) long page,
             @RequestParam(name = "size", defaultValue = "" + DEFAULT_PAGE_SIZE) long size) {
         kbResourceGuard.requireKb(kbId);
         DocumentListFilter filter = new DocumentListFilter(keyword, parseStatus(processStatus),
                 parseEnum(publishStatus, PublishStatus.class, "publish_status"),
                 parseEnum(source, DocumentListFilter.Source.class, "source"),
-                parseTime(updatedFrom, "updated_from"), parseTime(updatedTo, "updated_to"));
+                parseTime(updatedFrom, "updated_from"), parseTime(updatedTo, "updated_to"),
+                configStale, fileExt);
         return Result.success(PageResponse.from(
                 documentService.list(kbId, filter, normalizePage(page), normalizeSize(size)),
                 DocumentResponse::from));
@@ -159,12 +164,37 @@ public class DocumentController {
     @RequiresPermission(PermissionCodes.KB_READ)
     public Result<PageResponse<ChunkResponse>> chunks(
             @PathVariable String docId,
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "enabled", required = false) Integer enabled,
             @RequestParam(name = "page", defaultValue = "" + DEFAULT_PAGE) long page,
             @RequestParam(name = "size", defaultValue = "" + DEFAULT_PAGE_SIZE) long size) {
         kbResourceGuard.requireDocumentContentAccess(docId);
+        if (enabled != null && enabled != 0 && enabled != 1) {
+            throw BizException.invalidParam("enabled 仅支持 0 或 1");
+        }
         return Result.success(PageResponse.from(
-                documentService.chunks(docId, normalizePage(page), normalizeSize(size)),
+                documentService.chunks(docId, keyword, enabled, normalizePage(page), normalizeSize(size)),
                 ChunkResponse::from));
+    }
+
+    /** 签发原文件预签名下载链接，沿用文档内容权限校验。 */
+    @GetMapping("/api/v1/documents/{docId}/download-url")
+    @RequiresPermission(PermissionCodes.KB_READ)
+    public Result<DownloadUrlResponse> downloadUrl(@PathVariable String docId) {
+        kbResourceGuard.requireDocumentContentAccess(docId);
+        DocumentService.DownloadUrlView view = documentService.downloadUrl(docId);
+        return Result.success(new DownloadUrlResponse(view.url(), view.fileName(), view.fileExt(), view.fileSize()));
+    }
+
+    /** 更新文档标签并同步当前激活版本分片标签。 */
+    @PutMapping("/api/v1/documents/{docId}/tags")
+    @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "DOCUMENT", action = "UPDATE_TAGS", targetType = "DOCUMENT", targetId = "#docId")
+    public Result<DocumentResponse> updateTags(@PathVariable String docId,
+                                               @RequestBody(required = false) UpdateTagsRequest request) {
+        kbResourceGuard.requireDocumentAccess(docId);
+        List<String> tags = request == null ? List.of() : request.tagIds();
+        return Result.success(DocumentResponse.from(documentService.updateTags(docId, tags)));
     }
 
     /**
@@ -320,4 +350,11 @@ public class DocumentController {
         }
         return Math.min(size, MAX_PAGE_SIZE);
     }
+
+    public record UpdateTagsRequest(@JsonProperty("tag_ids") List<String> tagIds) { }
+
+    public record DownloadUrlResponse(String url,
+                                      @JsonProperty("file_name") String fileName,
+                                      @JsonProperty("file_ext") String fileExt,
+                                      @JsonProperty("file_size") Long fileSize) { }
 }

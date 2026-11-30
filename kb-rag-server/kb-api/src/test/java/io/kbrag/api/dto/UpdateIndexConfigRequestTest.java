@@ -134,13 +134,13 @@ class UpdateIndexConfigRequestTest {
     }
 
     @Test
-    void shouldRejectANonFixedLengthExtensionOverrideOnATwoLevelBase() {
-        // 两级切分不看扩展名覆盖，一律定长；放行这个组合，指纹会记 table_row 而实际跑的是定长
+    void shouldRejectUnsupportedExtensionOverrideOnATwoLevelBase() {
+        // 两级切分仅放行 fixed_length 与豁免的 table_row；其他策略（如 heading）仍应 fast-fail 拒绝
         String payload = """
                 {"split_strategy":"fixed_length","chunk_max_tokens":600,"chunk_overlap":100,
                  "parent_child":{"enabled":true,"parent_max_tokens":1200,"child_max_tokens":300,
                                  "child_overlap":50},
-                 "split_strategy_by_ext":{"xlsx":"table_row"}}
+                 "split_strategy_by_ext":{"md":"heading"}}
                 """;
 
         BizException thrown = assertThrows(BizException.class,
@@ -150,17 +150,17 @@ class UpdateIndexConfigRequestTest {
     }
 
     @Test
-    void shouldAcceptFixedLengthExtensionOverridesOnATwoLevelBase() {
+    void shouldAcceptTableRowAndFixedLengthExtensionOverridesOnATwoLevelBase() {
         String payload = """
                 {"split_strategy":"fixed_length","chunk_max_tokens":600,"chunk_overlap":100,
                  "parent_child":{"enabled":true,"parent_max_tokens":1200,"child_max_tokens":300,
                                  "child_overlap":50},
-                 "split_strategy_by_ext":{"xlsx":"fixed_length"}}
+                 "split_strategy_by_ext":{"xlsx":"table_row","txt":"fixed_length"}}
                 """;
 
         KbIndexConfig config = parse(payload).toIndexConfig(new KbIndexConfig());
 
-        assertEquals(Map.of("xlsx", "fixed_length"), config.getSplitStrategyByExt());
+        assertEquals(Map.of("xlsx", "table_row", "txt", "fixed_length"), config.getSplitStrategyByExt());
     }
 
     @Test

@@ -241,13 +241,22 @@ public class MemoryApiService {
                                                              String metaJson,
                                                              LocalDateTime expireAt) {
         List<MemoryNode> oldMemories = memoryPromptAssembler.updateAllowed(rule)
-                ? liveNodesOf(principal.getLibraryId(), rule.getRuleId(), command.userId())
+                ? candidateOldMemories(principal.getLibraryId(), rule.getRuleId(), command.userId(), command.messages())
                 : List.of();
         Map<String, MemoryNode> oldById = oldMemories.stream()
-                .collect(Collectors.toMap(MemoryNode::getNodeId, Function.identity()));
+                .collect(Collectors.toMap(MemoryNode::getNodeId, Function.identity(), (a, b) -> a));
         List<MemoryAddOutcome.AddedNode> added = new ArrayList<>();
         for (MemoryCommand extracted : memoryExtractionService
                 .extractFragments(rule, command.messages(), oldMemories)) {
+            if (extracted.event() == MemoryEventType.DELETE) {
+                MemoryNode target = oldById.get(extracted.nodeId());
+                if (target != null) {
+                    memoryNodeMapper.deleteById(target.getId());
+                    memoryStore.delete(target.getNodeId());
+                    added.add(new MemoryAddOutcome.AddedNode(target, MemoryEventType.DELETE));
+                }
+                continue;
+            }
             if (extracted.event() == MemoryEventType.UPDATE) {
                 // The parser only lets an UPDATE through when its target is in the window loaded
                 // above, so the lookup cannot miss.
@@ -426,6 +435,61 @@ public class MemoryApiService {
      * @param userId    memory entity id
      * @return newest nodes first, unexpired only, at most {@link #OLD_MEMORY_WINDOW}
      */
+    /** 合并最近记忆窗口与当前对话语义召回的相关旧记忆，解决超过 50 条后早期事实无法被 UPDATE/DELETE 的盲区。 */
+    private List<MemoryNode> candidateOldMemories(String libraryId, String ruleId, String userId,
+                                                  List<io.kbrag.domain.model.ChatMessage> messages) {
+        List<MemoryNode> recent = liveNodesOf(libraryId, ruleId, userId);
+        if (messages == null || messages.isEmpty()) {
+            return recent;
+        }
+        String queryText = messages.stream()
+                .map(io.kbrag.domain.model.ChatMessage::getContent)
+                .filter(content -> content != null && !content.isBlank())
+                .collect(Collectors.joining(" "));
+        if (queryText.isBlank()) {
+            return recent;
+        }
+        try {
+            List<MemoryHit> hits = memoryStore.search(MemorySearchQuery.builder()
+                    .libraryId(libraryId)
+                    .userId(userId)
+                    .ruleId(ruleId)
+                    .queryText(queryText.length() > 500 ? queryText.substring(0, 500) : queryText)
+                    .embedding(embedOf(queryText.length() > 500 ? queryText.substring(0, 500) : queryText))
+                    .topK(15)
+                    .build());
+            if (hits == null || hits.isEmpty()) {
+                return recent;
+            }
+            Map<String, MemoryNode> merged = new java.util.LinkedHashMap<>();
+            for (MemoryNode node : recent) {
+                merged.put(node.getNodeId(), node);
+            }
+            List<String> extraIds = hits.stream()
+                    .map(MemoryHit::getNodeId)
+                    .filter(id -> id != null && !merged.containsKey(id))
+                    .distinct()
+                    .toList();
+            if (!extraIds.isEmpty()) {
+                List<MemoryNode> extras = memoryNodeMapper.selectList(new LambdaQueryWrapper<MemoryNode>()
+                        .eq(MemoryNode::getLibraryId, libraryId)
+                        .eq(MemoryNode::getRuleId, ruleId)
+                        .eq(MemoryNode::getUserId, userId)
+                        .in(MemoryNode::getNodeId, extraIds)
+                        .and(w -> w.isNull(MemoryNode::getExpireAt)
+                                .or().gt(MemoryNode::getExpireAt, LocalDateTime.now())));
+                for (MemoryNode extra : extras) {
+                    merged.putIfAbsent(extra.getNodeId(), extra);
+                }
+            }
+            return new ArrayList<>(merged.values());
+        } catch (Exception e) {
+            log.info("semantic old-memory recall skipped during extraction, libraryId={}, reason={}",
+                    libraryId, e.getMessage());
+            return recent;
+        }
+    }
+
     private List<MemoryNode> liveNodesOf(String libraryId, String ruleId, String userId) {
         return memoryNodeMapper.selectList(new LambdaQueryWrapper<MemoryNode>()
                 .eq(MemoryNode::getLibraryId, libraryId)

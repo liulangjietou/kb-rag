@@ -954,20 +954,22 @@ class RetrievalServiceTest {
     }
 
     @Test
-    void shouldSwitchTheGraphRouteOffOnASnapshotContextWithoutReportingADegradation() {
+    void shouldRunGraphRouteScopedToFrozenVersionsOnASnapshotContext() {
         givenGraphEnabledBase();
         when(embeddingProvider.isConfigured()).thenReturn(false);
         givenSnapshotIndexPresent();
         when(fulltextStore.searchBm25(eq(SNAPSHOT_INDEX), any()))
                 .thenReturn(List.of(new ScoredChunk("ck_frozen", 7.5d, RetrievalSource.BM25)));
+        when(graphRetrievalService.recall(anyString(), any(), anyInt()))
+                .thenReturn(GraphRouteOutcome.skipped());
         when(chunkMapper.selectList(any()))
                 .thenReturn(List.of(chunk("ck_frozen", "corpus as released", null)));
 
         SearchOutcome outcome = retrievalService.search(KB_ID, snapshotCommand().build());
 
-        // The graph only ever holds the active version, so a released version has nothing snapshot shaped
-        // to search. That is a capability boundary of the release contract, not a fault.
-        verify(graphRetrievalService, never()).recall(anyString(), any(), anyInt());
+        ArgumentCaptor<RetrievalFilter> filterCaptor = ArgumentCaptor.forClass(RetrievalFilter.class);
+        verify(graphRetrievalService).recall(eq("knowledge"), filterCaptor.capture(), eq(50));
+        assertEquals(List.of(FROZEN_VERSION_ID), filterCaptor.getValue().getDocumentVersionIds());
         assertFalse(outcome.getDegraded().contains(DegradedReason.GRAPH_ROUTE_UNAVAILABLE.code()));
         assertEquals(List.of("ck_frozen"),
                 outcome.getNodes().stream().map(RetrievalNodeView::getChunkId).toList());

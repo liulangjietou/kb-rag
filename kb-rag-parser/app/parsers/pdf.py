@@ -137,14 +137,14 @@ class PdfParser(BaseParser):
                     if ocr_text:
                         text = ocr_text
                         ocr_source = config.OCR_SOURCE_PADDLE
+                    page_markdown = f"## Page {page_no}\n\n{text}"
+                    if placeholder_lines:
+                        page_markdown += "\n\n" + "\n".join(placeholder_lines)
                 else:
-                    placeholder_lines = self._extract_embedded_images(
-                        document, page, page_no, collector, seen_xrefs
+                    structured_md = self._extract_structured_page_markdown(
+                        document, page, page_no, text, collector, seen_xrefs
                     )
-
-                page_markdown = f"## Page {page_no}\n\n{text}"
-                if placeholder_lines:
-                    page_markdown += "\n\n" + "\n".join(placeholder_lines)
+                    page_markdown = f"## Page {page_no}\n\n{structured_md}"
                 markdown_parts.append(page_markdown)
                 pages.append(
                     PageContent(
@@ -252,3 +252,146 @@ class PdfParser(BaseParser):
             if image_id:
                 placeholder_lines.append(image_placeholder(image_id))
         return placeholder_lines
+
+    @classmethod
+    def _extract_structured_page_markdown(
+        cls,
+        document,
+        page,
+        page_no: int,
+        fallback_text: str,
+        collector: ImageAssetCollector,
+        seen_xrefs: Set[int],
+    ) -> str:
+        """按坐标纵序还原表格（Markdown）、字号标题与原位内嵌图占位符；异常时安全回落纯文本。"""
+        items: List[Tuple[float, float, str]] = []
+        table_rects: List[Tuple[float, float, float, float]] = []
+
+        # 1. 检测并提取表格为 Markdown 表格
+        try:
+            if hasattr(page, "find_tables"):
+                found = page.find_tables()
+                for tbl in getattr(found, "tables", []) or []:
+                    md = cls._table_to_markdown(tbl.extract())
+                    if md:
+                        bbox = tuple(tbl.bbox)
+                        table_rects.append(bbox)
+                        items.append((bbox[1], bbox[0], md))
+        except Exception:
+            pass
+
+        # 2. 按块提取文本与字号，跳过落入表格区域内的重复文本，并识别显著大号短行为 ### 标题
+        text_dict = None
+        try:
+            text_dict = page.get_text("dict")
+        except Exception:
+            text_dict = None
+
+        if text_dict and text_dict.get("blocks"):
+            font_sizes: List[float] = []
+            text_blocks = []
+            for block in text_dict["blocks"]:
+                if block.get("type") != 0:
+                    continue
+                bbox = tuple(block.get("bbox", (0.0, 0.0, 0.0, 0.0)))
+                if cls._inside_any_rect(bbox, table_rects):
+                    continue
+                lines_text: List[str] = []
+                block_sizes: List[float] = []
+                for line in block.get("lines", []):
+                    spans = line.get("spans", [])
+                    line_str = "".join(s.get("text", "") for s in spans).strip()
+                    if line_str:
+                        lines_text.append(line_str)
+                        for s in spans:
+                            sz = float(s.get("size", 0.0) or 0.0)
+                            if sz > 0:
+                                block_sizes.append(sz)
+                                font_sizes.append(sz)
+                if lines_text:
+                    avg_size = sum(block_sizes) / len(block_sizes) if block_sizes else 0.0
+                    text_blocks.append((bbox[1], bbox[0], "\n".join(lines_text), avg_size))
+
+            median_size = sorted(font_sizes)[len(font_sizes) // 2] if font_sizes else 0.0
+            for y0, x0, content, avg_size in text_blocks:
+                single_line = "\n" not in content
+                if (
+                    median_size > 0
+                    and single_line
+                    and len(content) <= 80
+                    and avg_size >= median_size * 1.25
+                    and not content.startswith("#")
+                ):
+                    items.append((y0, x0, f"### {content}"))
+                else:
+                    items.append((y0, x0, content))
+        else:
+            if fallback_text:
+                items.append((0.0, 0.0, fallback_text))
+
+        # 3. 提取内嵌图并按其页面坐标插回原位
+        for image_info in page.get_images(full=True):
+            xref = image_info[0]
+            if xref in seen_xrefs:
+                continue
+            seen_xrefs.add(xref)
+            try:
+                extracted = document.extract_image(xref)
+            except Exception:
+                logger.info(
+                    "embedded image extraction skipped, pageNo=%d, xref=%d, reason=extract_image_failed",
+                    page_no,
+                    xref,
+                )
+                continue
+            media_type = guess_media_type(extracted.get("ext", ""))
+            image_id = collector.try_add(
+                page_no, kind=KIND_EMBEDDED, media_type=media_type, raw_bytes=extracted["image"]
+            )
+            if not image_id:
+                continue
+            y0, x0 = float("inf"), 0.0
+            try:
+                rects = page.get_image_rects(xref)
+                if rects:
+                    y0, x0 = float(rects[0].y0), float(rects[0].x0)
+            except Exception:
+                pass
+            items.append((y0, x0, image_placeholder(image_id)))
+
+        if not items:
+            return fallback_text
+        items.sort(key=lambda item: (item[0], item[1]))
+        return "\n\n".join(item[2] for item in items if item[2])
+
+    @staticmethod
+    def _table_to_markdown(rows: Optional[List[List[Optional[str]]]]) -> str:
+        if not rows:
+            return ""
+        cleaned: List[List[str]] = []
+        for row in rows:
+            cells = [(cell or "").replace("\n", " ").replace("|", "\\|").strip() for cell in row]
+            if any(cells):
+                cleaned.append(cells)
+        if not cleaned:
+            return ""
+        cols = max(len(r) for r in cleaned)
+        padded = [r + [""] * (cols - len(r)) for r in cleaned]
+        header = "| " + " | ".join(padded[0]) + " |"
+        sep = "| " + " | ".join("---" for _ in range(cols)) + " |"
+        body = ["| " + " | ".join(r) + " |" for r in padded[1:]]
+        return "\n".join([header, sep] + body)
+
+    @staticmethod
+    def _inside_any_rect(
+        bbox: Tuple[float, float, float, float],
+        rects: List[Tuple[float, float, float, float]],
+    ) -> bool:
+        if not rects:
+            return False
+        cx = (bbox[0] + bbox[2]) / 2.0
+        cy = (bbox[1] + bbox[3]) / 2.0
+        for r in rects:
+            if r[0] - 2 <= cx <= r[2] + 2 and r[1] - 2 <= cy <= r[3] + 2:
+                return True
+        return False

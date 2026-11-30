@@ -50,12 +50,14 @@ public record EmployeeRunResponse(
             @JsonProperty("version_created_at") LocalDateTime versionCreatedAt,
             @JsonProperty("chunk_title") String chunkTitle,
             @JsonProperty("page_no") Integer pageNo,
-            @JsonProperty("chunk_ordinal") Integer chunkOrdinal, String content, boolean inherited) {
+            @JsonProperty("chunk_ordinal") Integer chunkOrdinal, String content, boolean inherited,
+            @JsonProperty("image_urls") List<String> imageUrls) {
 
         private static CitationResponse from(EmployeeCitation citation) {
             return new CitationResponse(citation.docId(), citation.documentVersionId(), citation.chunkId(), citation.kbId(),
                     citation.fileName(), citation.documentVersion(), citation.documentUpdatedAt(), citation.versionCreatedAt(),
-                    citation.chunkTitle(), citation.pageNo(), citation.chunkOrdinal(), citation.content(), citation.inherited());
+                    citation.chunkTitle(), citation.pageNo(), citation.chunkOrdinal(), citation.content(), citation.inherited(),
+                    citation.imageUrls() == null ? List.of() : citation.imageUrls());
         }
     }
 }

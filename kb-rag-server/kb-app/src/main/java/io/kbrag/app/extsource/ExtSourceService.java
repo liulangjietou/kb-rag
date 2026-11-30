@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import io.kbrag.app.config.AsyncConfig;
 import io.kbrag.app.document.DocumentService;
 import io.kbrag.app.document.UploadOutcome;
+import io.kbrag.app.index.ActiveVersionResolver;
 import io.kbrag.app.kb.KnowledgeBaseService;
 import io.kbrag.app.metrics.KbMetrics;
 import io.kbrag.common.api.ErrorCode;
@@ -31,6 +32,7 @@ import io.kbrag.domain.service.ConnectorRouter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -64,10 +66,10 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class ExtSourceService {
 
     private static final int BYTES_PER_MB = 1024 * 1024;
+    private static final int TRASHED = 1;
 
     /** {@code sync_enabled} value that includes a source in the scheduled pass. */
     private static final int SYNC_ON = 1;
@@ -93,8 +95,46 @@ public class ExtSourceService {
     private final BizIdGenerator bizIdGenerator;
     private final KbProperties properties;
     private final KbMetrics kbMetrics;
+    private final ActiveVersionResolver activeVersionResolver;
     /** 当前部署为单实例，同一来源的完整扫描与失败重试不能同时写入对象结果。 */
     private final Set<String> syncingSources = ConcurrentHashMap.newKeySet();
+
+    @Autowired
+    public ExtSourceService(ExtSourceMapper extSourceMapper,
+                            ExtSourceItemMapper extSourceItemMapper,
+                            DocumentMapper documentMapper,
+                            DocumentService documentService,
+                            KnowledgeBaseService knowledgeBaseService,
+                            ConnectorRouter connectorRouter,
+                            BizIdGenerator bizIdGenerator,
+                            KbProperties properties,
+                            KbMetrics kbMetrics,
+                            ActiveVersionResolver activeVersionResolver) {
+        this.extSourceMapper = extSourceMapper;
+        this.extSourceItemMapper = extSourceItemMapper;
+        this.documentMapper = documentMapper;
+        this.documentService = documentService;
+        this.knowledgeBaseService = knowledgeBaseService;
+        this.connectorRouter = connectorRouter;
+        this.bizIdGenerator = bizIdGenerator;
+        this.properties = properties;
+        this.kbMetrics = kbMetrics;
+        this.activeVersionResolver = activeVersionResolver;
+    }
+
+    /** 兼容历史单测构造（未传缓存失效器时仅更新 DB 回收站标记）。 */
+    ExtSourceService(ExtSourceMapper extSourceMapper,
+                     ExtSourceItemMapper extSourceItemMapper,
+                     DocumentMapper documentMapper,
+                     DocumentService documentService,
+                     KnowledgeBaseService knowledgeBaseService,
+                     ConnectorRouter connectorRouter,
+                     BizIdGenerator bizIdGenerator,
+                     KbProperties properties,
+                     KbMetrics kbMetrics) {
+        this(extSourceMapper, extSourceItemMapper, documentMapper, documentService,
+                knowledgeBaseService, connectorRouter, bizIdGenerator, properties, kbMetrics, null);
+    }
 
     /**
      * Registers an external source. The first scan is not run here: the caller hands the fresh
@@ -311,10 +351,11 @@ public class ExtSourceService {
      */
     public int syncEnabledSources() {
         int batchSize = Math.max(1, properties.getExtSource().getSyncBatchSize());
+        // 未同步优先，其余按最近同步时间升序公平轮转，避免超过 batchSize 后尾部的外部源永久饥饿。
         List<ExtSource> batch = extSourceMapper.selectList(new LambdaQueryWrapper<ExtSource>()
                 .eq(ExtSource::getSyncEnabled, SYNC_ON)
-                .orderByAsc(ExtSource::getId)
-                .last("limit " + batchSize));
+                .last("ORDER BY CASE WHEN last_sync_at IS NULL THEN 0 ELSE 1 END ASC, last_sync_at ASC, id ASC LIMIT "
+                        + batchSize));
         if (CollectionUtils.isEmpty(batch)) {
             return 0;
         }
@@ -517,13 +558,30 @@ public class ExtSourceService {
         if (CollectionUtils.isEmpty(items)) {
             return;
         }
+        boolean trashOnVanished = properties.getExtSource().isTrashOnVanished();
+        boolean anyTrashed = false;
         for (ExtSourceItem item : items) {
             if (seenKeyHashes.contains(item.getObjectKeyHash())
                     || item.getLastStatus() == ExtSourceItemStatus.SKIPPED) {
                 continue;
             }
-            item.setLastSyncAt(LocalDateTime.now());
+            LocalDateTime now = LocalDateTime.now();
+            item.setLastSyncAt(now);
+            if (trashOnVanished) {
+                Document bound = findBoundDocument(item);
+                if (bound != null && !bound.inTrash()) {
+                    bound.setTrashed(TRASHED);
+                    bound.setTrashedAt(now);
+                    documentMapper.updateById(bound);
+                    anyTrashed = true;
+                    recordItem(item, ExtSourceItemStatus.SKIPPED, "对象已不存在，绑定文档已自动移入回收站");
+                    continue;
+                }
+            }
             recordItem(item, ExtSourceItemStatus.SKIPPED, "对象已不存在，绑定的文档保持不变");
+        }
+        if (anyTrashed && activeVersionResolver != null) {
+            activeVersionResolver.invalidate(source.getKbId());
         }
     }
 

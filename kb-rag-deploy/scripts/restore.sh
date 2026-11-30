@@ -74,6 +74,9 @@ MINIO_ACCESS_KEY="${MINIO_ACCESS_KEY:-CHANGE_ME_minio_access_key}"
 MINIO_SECRET_KEY="${MINIO_SECRET_KEY:-CHANGE_ME_minio_secret_key}"
 MC_IMAGE="${MC_IMAGE:-minio/mc:RELEASE.2024-05-09T17-04-24Z}"
 KB_RAG_NETWORK="${KB_RAG_NETWORK:-kb-rag-net}"
+QDRANT_URI="${QDRANT_URI:-}"
+QDRANT_API_KEY="${QDRANT_API_KEY:-}"
+QDRANT_RESTORE_TIMEOUT_SEC="${QDRANT_RESTORE_TIMEOUT_SEC:-600}"
 
 # ---------------------------------------------------------------------
 # 唯一防御式检查点：命令依赖 + 备份目录完整性 + 三个基础设施容器是否在跑
@@ -262,9 +265,50 @@ restore_minio() {
   log_info "minio restore done"
 }
 
-restore_mysql || { log_error "restore aborted at MySQL stage"; exit 1; }
-restore_es    || { log_error "restore aborted at Elasticsearch stage"; exit 1; }
-restore_minio || { log_error "restore aborted at MinIO stage"; exit 1; }
+# ---------------------------------------------------------------------
+# 4. Qdrant（仅当备份包含 qdrant/*.snapshot 且配置了 QDRANT_URI 时恢复）
+# ---------------------------------------------------------------------
+restore_qdrant() {
+  local qdrant_dir="${BACKUP_ROOT}/qdrant"
+  if [[ ! -d "${qdrant_dir}" ]]; then
+    return 0
+  fi
+  local -a snaps=()
+  while IFS= read -r f; do
+    [[ -n "${f}" ]] && snaps+=("${f}")
+  done < <(find "${qdrant_dir}" -maxdepth 1 -name '*.snapshot' 2>/dev/null | sort)
+  if (( ${#snaps[@]} == 0 )); then
+    return 0
+  fi
+  if [[ -z "${QDRANT_URI}" ]]; then
+    log_error "backup contains ${#snaps[@]} Qdrant snapshots under ${qdrant_dir}, but QDRANT_URI is not set"
+    return 1
+  fi
+  local -a auth_args=()
+  if [[ -n "${QDRANT_API_KEY}" ]]; then
+    auth_args=(-H "api-key: ${QDRANT_API_KEY}")
+  fi
+  for snap in "${snaps[@]}"; do
+    local col
+    col="$(basename "${snap}" .snapshot)"
+    log_info "restoring Qdrant collection [${col}] from ${snap}"
+    local up_code
+    up_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time "${QDRANT_RESTORE_TIMEOUT_SEC}" \
+      -X POST "${auth_args[@]}" \
+      -F "snapshot=@${snap}" \
+      "${QDRANT_URI}/collections/${col}/snapshots/upload?priority=snapshot")"
+    if [[ "${up_code}" != "200" ]]; then
+      log_error "qdrant snapshot restore failed for ${col} (http ${up_code})"
+      return 1
+    fi
+  done
+  log_info "qdrant restore done: ${#snaps[@]} collections"
+}
+
+restore_mysql  || { log_error "restore aborted at MySQL stage"; exit 1; }
+restore_es     || { log_error "restore aborted at Elasticsearch stage"; exit 1; }
+restore_minio  || { log_error "restore aborted at MinIO stage"; exit 1; }
+restore_qdrant || { log_error "restore aborted at Qdrant stage"; exit 1; }
 
 echo "------------------------------------------------------------"
 log_info "restore finished, verify with:"

@@ -15,6 +15,7 @@ import io.kbrag.app.retrieval.SearchOutcome;
 import io.kbrag.common.api.ErrorCode;
 import io.kbrag.common.context.RequestIdHolder;
 import io.kbrag.common.exception.BizException;
+import io.kbrag.domain.entity.App;
 import io.kbrag.domain.entity.AppVersion;
 import io.kbrag.domain.enums.AppVersionStatus;
 import io.kbrag.domain.enums.InsightSource;
@@ -104,6 +105,32 @@ public class KnowledgeApiService {
         cancellation.throwIfCancelled();
         return retrieved;
     }
+
+    /** 列出当前 API Key 授权范围内且存在正式发布版的应用清单，供 MCP Agent 自举发现 app_id。 */
+    public List<AuthorizedAppView> listAuthorizedApps(ApiKeyPrincipal principal) {
+        List<App> apps = appService.list();
+        List<AuthorizedAppView> result = new ArrayList<>();
+        for (App app : apps) {
+            if (principal.getTenantId() != null && app.getTenantId() != null
+                    && !principal.getTenantId().equals(app.getTenantId())) {
+                continue;
+            }
+            if (!principal.unrestricted() && !principal.getAppScope().contains(app.getAppId())) {
+                continue;
+            }
+            try {
+                AppVersion released = appVersionService.resolveForCall(app.getAppId(), null);
+                result.add(new AuthorizedAppView(app.getAppId(), app.getName(),
+                        app.getDescription(), released.getVersion()));
+            } catch (BizException ignored) {
+                // 未发布正式版的应用不可调用，不向外部 Agent 暴露。
+            }
+        }
+        return result;
+    }
+
+    /** 外部 Agent 可调用应用摘要。 */
+    public record AuthorizedAppView(String appId, String name, String description, String releasedVersion) { }
 
     /**
      * Runs one open search call.

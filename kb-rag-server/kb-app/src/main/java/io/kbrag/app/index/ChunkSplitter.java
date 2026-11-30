@@ -22,6 +22,7 @@ import io.kbrag.domain.service.MetadataRuleExtractor;
 import io.kbrag.domain.service.PageSplitter;
 import io.kbrag.domain.service.ParentChildSplitter;
 import io.kbrag.domain.service.SplitterRouter;
+import io.kbrag.domain.service.TableRowTextSplitter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -100,9 +101,12 @@ public class ChunkSplitter {
      * @return chunks that have to reach the engines, parents excluded
      */
     public List<Chunk> split(SplitRequest request) {
-        return request.config().parentChildEnabled() && !request.standaloneImage()
-                ? splitTwoLevel(request)
-                : splitSingleLevel(request);
+        String resolvedStrategy = request.config().resolveSplitStrategy(request.document().getFileExt());
+        // 表格行级切分（table_row）豁免父子两级定长切分，避免混装知识库中的 Excel/CSV 表格被跨行硬切丢失表头。
+        boolean useTwoLevel = request.config().parentChildEnabled()
+                && !request.standaloneImage()
+                && !TableRowTextSplitter.STRATEGY_CODE.equals(resolvedStrategy);
+        return useTwoLevel ? splitTwoLevel(request) : splitSingleLevel(request);
     }
 
     /**
@@ -129,7 +133,7 @@ public class ChunkSplitter {
             SplitChunk splitChunk = splitChunks.get(index);
             Chunk chunk = persistChunk(request, splitChunk, null, request.embeddingConfigured(),
                     request.standaloneImage() ? ChunkType.IMAGE : ChunkType.TEXT,
-                    metadataOf(imageKeys, splitChunk,
+                    metadataOf(imageKeys, request.document().tagIdList(), splitChunk,
                             metadataRuleExtractor.extract(rules, splitChunk.getContent())));
             chunks.add(chunk);
         }
@@ -169,7 +173,7 @@ public class ChunkSplitter {
             for (SplitChunk child : group.getChildren()) {
                 children.add(persistChunk(request, child, parent.getChunkId(),
                         request.embeddingConfigured(), ChunkType.TEXT,
-                        metadataOf(imagesByChunk.get(childIndex++), child,
+                        metadataOf(imagesByChunk.get(childIndex++), request.document().tagIdList(), child,
                                 metadataRuleExtractor.extract(rules, child.getContent()))));
             }
         }
@@ -190,10 +194,14 @@ public class ChunkSplitter {
      * @param extracted  metadata rule output for this chunk, may be empty
      * @return JSON metadata document, {@code null} when there is nothing to store
      */
-    private String metadataOf(List<String> imageKeys, SplitChunk splitChunk, Map<String, Object> extracted) {
+    private String metadataOf(List<String> imageKeys, List<String> tagIds, SplitChunk splitChunk,
+                              Map<String, Object> extracted) {
         Map<String, Object> metadata = new LinkedHashMap<>(extracted);
         if (CollectionUtils.isNotEmpty(imageKeys)) {
             metadata.put(ChunkMetadataKeys.IMAGE_URLS, imageKeys);
+        }
+        if (CollectionUtils.isNotEmpty(tagIds)) {
+            metadata.put(ChunkMetadataKeys.TAG_IDS, tagIds);
         }
         if (splitChunk != null && splitChunk.getMetadata() != null && !splitChunk.getMetadata().isEmpty()) {
             metadata.putAll(splitChunk.getMetadata());
