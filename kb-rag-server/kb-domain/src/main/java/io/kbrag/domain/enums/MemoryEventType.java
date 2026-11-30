@@ -14,5 +14,8 @@ public enum MemoryEventType {
     ADD,
 
     /** An existing node of the same entity was revised in place. */
-    UPDATE
+    UPDATE,
+
+    /** An existing node was explicitly retracted or invalidated by the user. */
+    DELETE
 }

@@ -42,6 +42,9 @@ import java.util.Map;
 @RestController
 public class KnowledgeMcpController {
 
+    /** Tool listing published applications authorized for the current API Key. */
+    public static final String TOOL_LIST_APPS = "knowledge_list_apps";
+
     /** Tool running the open search call. */
     public static final String TOOL_SEARCH = "knowledge_search";
 
@@ -62,6 +65,10 @@ public class KnowledgeMcpController {
         this.knowledgeApiService = knowledgeApiService;
         this.binder = binder;
         this.engine = new McpServerEngine(SERVER_NAME, SERVER_VERSION, List.of(
+                new McpToolSpec(TOOL_LIST_APPS,
+                        "List published knowledge applications authorized for the current API key so the "
+                                + "agent can discover valid app_id values before searching or chatting.",
+                        McpJsonSchemas.object(Map.of(), List.of())),
                 new McpToolSpec(TOOL_SEARCH,
                         "Retrieval-only call against a published knowledge application: returns the most "
                                 + "relevant knowledge chunks for a query, without answer generation.",
@@ -88,9 +95,26 @@ public class KnowledgeMcpController {
     }
 
     private Object execute(ApiKeyPrincipal principal, String toolName, JsonNode arguments) {
+        if (TOOL_LIST_APPS.equals(toolName)) {
+            List<Map<String, Object>> apps = knowledgeApiService.listAuthorizedApps(principal).stream()
+                    .map(app -> {
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("app_id", app.appId());
+                        item.put("name", app.name());
+                        item.put("description", app.description());
+                        item.put("released_version", app.releasedVersion());
+                        return item;
+                    })
+                    .toList();
+            return Map.of("apps", apps);
+        }
         KnowledgeCallRequest request = binder.bind(arguments, KnowledgeCallRequest.class);
+        if ((request.getAppId() == null || request.getAppId().isBlank())
+                && principal.getAppScope() != null && principal.getAppScope().size() == 1) {
+            request.setAppId(principal.getAppScope().get(0));
+        }
         if (request.getAppId() == null || request.getAppId().isBlank()) {
-            throw BizException.invalidParam("app_id must not be blank");
+            throw BizException.invalidParam("app_id must not be blank (call knowledge_list_apps to discover available apps)");
         }
         if (request.isStream()) {
             throw BizException.invalidParam("MCP tools return a single response; streaming is only "
@@ -127,6 +151,14 @@ public class KnowledgeMcpController {
                 "Override: absolute score threshold, 0.01 to 1.0."));
         properties.put("max_content_length", McpJsonSchemas.integer(
                 "Override: character budget of the returned content."));
+        Map<String, Object> filterProps = new LinkedHashMap<>();
+        filterProps.put("tag_ids", McpJsonSchemas.array(McpJsonSchemas.string("Document tag id"),
+                "Match chunks belonging to documents with any of these tags."));
+        filterProps.put("session_id", McpJsonSchemas.string("Chat session id filter."));
+        filterProps.put("sender", McpJsonSchemas.string("Chat sender filter."));
+        filterProps.put("msg_time_from", McpJsonSchemas.string("ISO timestamp lower bound."));
+        filterProps.put("msg_time_to", McpJsonSchemas.string("ISO timestamp upper bound."));
+        properties.put("metadata_filter", McpJsonSchemas.object(filterProps, List.of()));
         return McpJsonSchemas.object(properties, List.of("app_id", "query"));
     }
 

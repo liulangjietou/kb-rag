@@ -2,6 +2,7 @@ package io.kbrag.app.extsource;
 
 import io.kbrag.app.document.DocumentService;
 import io.kbrag.app.document.UploadOutcome;
+import io.kbrag.app.index.ActiveVersionResolver;
 import io.kbrag.app.kb.KnowledgeBaseService;
 import io.kbrag.app.metrics.KbMetrics;
 import io.kbrag.app.support.MybatisLambdaCache;
@@ -86,6 +87,41 @@ class ExtSourceHealthTest {
         assertEquals(ExtSourceSyncStatus.PARTIAL, source.getLastSyncStatus());
         assertNull(source.getLastSuccessAt()); assertNull(source.getLastContentChangeAt());
         verifyNoInteractions(documents);
+    }
+
+    @Test
+    void shouldTrashBoundDocumentOnVanishedWhenPolicyEnabled() {
+        DocumentMapper docMapper = mock(DocumentMapper.class);
+        ActiveVersionResolver resolver = mock(ActiveVersionResolver.class);
+        KnowledgeBaseService bases = mock(KnowledgeBaseService.class);
+        ConnectorRouter router = mock(ConnectorRouter.class);
+        when(router.resolve("s3")).thenReturn(connector);
+        KnowledgeBase base = new KnowledgeBase(); base.setKbId("kb_one"); base.setTenantId("tenant_one");
+        when(bases.find("kb_one")).thenReturn(base);
+        properties.getExtSource().setTrashOnVanished(true);
+        ExtSourceService svc = new ExtSourceService(mapper, items, docMapper, documents, bases, router,
+                mock(BizIdGenerator.class), properties, mock(KbMetrics.class), resolver);
+
+        ExtSourceItem existing = new ExtSourceItem();
+        existing.setId(9L);
+        existing.setSourceId("source_one");
+        existing.setObjectKey("deleted.md");
+        existing.setObjectKeyHash("hash_deleted");
+        existing.setDocId("doc_vanished");
+        existing.setLastStatus(io.kbrag.domain.enums.ExtSourceItemStatus.SUCCESS);
+        when(items.selectList(any())).thenReturn(List.of(existing));
+        Document doc = new Document();
+        doc.setDocId("doc_vanished");
+        doc.setTrashed(0);
+        when(docMapper.selectOne(any())).thenReturn(doc);
+        when(connector.listObjects(any())).thenReturn(List.of());
+
+        svc.syncSource(source);
+
+        assertEquals(1, doc.getTrashed());
+        assertNotNull(doc.getTrashedAt());
+        verify(docMapper).updateById(doc);
+        verify(resolver).invalidate("kb_one");
     }
 
     private ExternalConnector.RemoteObject object(String key) {

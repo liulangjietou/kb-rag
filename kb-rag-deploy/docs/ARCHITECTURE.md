@@ -451,6 +451,6 @@ Vite 8 + React 18 + TypeScript 6 + Ant Design 5 + react-router-dom 7 + axios；l
 以下偏差均已在对应契约中记录，本文按代码事实陈述：
 
 1. **MinerU 未集成**（需求 §8 原选型）：pdf 走 PyMuPDF，OCR 走 VLM/PaddleOCR 三级次序；NOTICE 保留预留声明。
-2. **Redis 未实际接入**：compose 提供可选服务，但 server 当前全部为进程内实现（Caffeine/令牌桶/内存 Token），`cache.provider` 切换属未来扩展。
+2. **Redis 接入范围**：`KB_CACHE_PROVIDER=redis` 已接入控制台会话（Sa-Token）与 RBAC 权限缓存（`PrincipalCache`），多节点登录态与权限失效已共享；API 令牌桶限流与上传一次性 Token 仍保留为单实例进程内实现。
 3. **重建方式**（v1.9 已回补需求）：切分配置重建走同索引内原子替换，非"新索引+切别名"。
 4. web / deploy 仓的 README、CHANGELOG 曾滞后于代码，已由四仓 `docs/oss-readiness` 分支的开源就绪 PR 清偿（server #19 / parser #4 / web #18 / deploy #22）。

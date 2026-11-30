@@ -110,7 +110,10 @@ public class EmployeeConversationController {
     @PostMapping("/{conversationId}/runs")
     public Result<EmployeeRunResponse> submit(@PathVariable String appId, @PathVariable String conversationId,
                                                 @Valid @RequestBody RunRequest request) {
-        return Result.success(EmployeeRunResponse.from(conversations.submit(appId, conversationId, request.requestId(), request.query())));
+        var run = request.images() == null || request.images().isEmpty()
+                ? conversations.submit(appId, conversationId, request.requestId(), request.query())
+                : conversations.submit(appId, conversationId, request.requestId(), request.query(), request.images());
+        return Result.success(EmployeeRunResponse.from(run));
     }
 
     /** GET 只读取当前持久状态，包括失败、中断和停止后保留的回答。 */
@@ -158,9 +161,14 @@ public class EmployeeConversationController {
     /** 标题长度与持久字段一致。 */
     public record TitleRequest(@NotBlank @Size(max = 120) String title) { }
 
-    /** 模型历史、正式版本、引用及内部配置只能由服务端生成。 */
+    /** 模型历史、正式版本、引用及内部配置只能由服务端生成；可选附带最多 3 张 base64 截图供图文检索。 */
     public record RunRequest(@JsonProperty("request_id") @NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{8,128}") String requestId,
-                             @NotBlank @Size(max = 8000) String query) { }
+                             @NotBlank @Size(max = 8000) String query,
+                             @Size(max = 3) List<String> images) {
+        public RunRequest(String requestId, String query) {
+            this(requestId, query, null);
+        }
+    }
 
     /** 说明按用户主动提交记录，版本和运行归属由服务端验证。 */
     public record FeedbackRequest(@NotNull FeedbackVerdict verdict, @Size(max = 512) String note,

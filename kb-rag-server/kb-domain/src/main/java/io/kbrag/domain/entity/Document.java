@@ -2,14 +2,18 @@ package io.kbrag.domain.entity;
 
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.core.type.TypeReference;
+import io.kbrag.common.util.JsonUtil;
 import io.kbrag.domain.enums.DocVisibility;
 import io.kbrag.domain.enums.ProcessStatus;
 import io.kbrag.domain.enums.PublishStatus;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
+import org.apache.commons.lang3.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * Document master record. Holds the pointer to the currently active version.
@@ -100,6 +104,19 @@ public class Document extends BaseEntity {
      */
     @TableField("source_key")
     private String sourceKey;
+
+    /** 文档标签 ID 列表（JSON 数组），同步写入分片 metadata 与检索引擎 tag_ids 字段。 */
+    @TableField("tag_ids")
+    private String tagIds;
+
+    /** 解析文档标签列表，缺省或空 JSON 返回空列表。 */
+    public List<String> tagIdList() {
+        if (StringUtils.isBlank(tagIds)) {
+            return List.of();
+        }
+        List<String> parsed = JsonUtil.parse(tagIds, new TypeReference<>() {});
+        return parsed == null ? List.of() : parsed;
+    }
 
     /**
      * 是否已被移入回收站。

@@ -171,8 +171,12 @@ public class RetrievalService {
         MultimodalRetrievalService.ImageDispatch imageDispatch = multimodalRetrievalService
                 .dispatchImages(command, targets.stream().map(KbTarget::multimodalTarget).toList());
         imageDispatch.degraded().forEach(reason -> addMarker(degraded, reason));
+        boolean multiTurnAuto = CollectionUtils.isNotEmpty(command.getMessages())
+                && properties.getRetrieval().isMultiTurnRewriteEnabled()
+                && rewriteService.isAvailable()
+                && !Boolean.FALSE.equals(command.getRewriteEnabled());
         RewriteOutcome rewrite = rewriteService.rewrite(imageDispatch.query(), command.getMessages(),
-                shouldRun(settings.isRewriteEnabled(), rewriteService.isAvailable(),
+                multiTurnAuto || shouldRun(settings.isRewriteEnabled(), rewriteService.isAvailable(),
                         command.getRewriteEnabled(), primary.rewriteEnabled()));
         addMarker(degraded, rewrite.getDegradedReason());
         String effectiveQuery = rewrite.getQuery();
@@ -370,9 +374,10 @@ public class RetrievalService {
     private GraphRouteOutcome recallGraph(KbTarget target, String query, RetrievalFilter filter,
                                           RetrievalIndexContextResolver.IndexContext context,
                                           int recallTopK) {
-        if (!target.graphEnabled() || context.snapshotBound()) {
+        if (!target.graphEnabled()) {
             return GraphRouteOutcome.skipped();
         }
+        // GraphRetrievalService#admittedChunkIds 始终按 filter.documentVersionIds（快照态即冻结可见集）在 MySQL 二次裁决。
         return graphRetrievalService.recall(query, filter, recallTopK);
     }
 
@@ -405,9 +410,7 @@ public class RetrievalService {
                                                     List<float[]> imageQueryVectors, RetrievalFilter filter,
                                                     RetrievalIndexContextResolver.IndexContext context,
                                                     RetrievalSettings settings) {
-        if (context.snapshotBound()) {
-            return MultimodalRouteOutcome.skipped();
-        }
+        // 多模态索引在引擎侧严格按 filter.documentVersionIds（快照态即冻结可见集）过滤，允许 RELEASED 版本安全走多模态路。
         return multimodalRetrievalService.recall(target.multimodalTarget(), query, imageQueryVectors,
                 filter, settings);
     }

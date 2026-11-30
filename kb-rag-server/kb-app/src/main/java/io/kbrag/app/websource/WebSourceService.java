@@ -252,10 +252,11 @@ public class WebSourceService {
      */
     public int syncEnabledSources() {
         int batchSize = Math.max(1, properties.getWebImport().getSyncBatchSize());
+        // 未同步优先，其余按最近同步时间升序公平轮转，避免超过 batchSize 后尾部的 URL 永久饥饿。
         List<WebSource> batch = webSourceMapper.selectList(new LambdaQueryWrapper<WebSource>()
                 .eq(WebSource::getSyncEnabled, SYNC_ON)
-                .orderByAsc(WebSource::getId)
-                .last("limit " + batchSize));
+                .last("ORDER BY CASE WHEN last_fetch_at IS NULL THEN 0 ELSE 1 END ASC, last_fetch_at ASC, id ASC LIMIT "
+                        + batchSize));
         if (CollectionUtils.isEmpty(batch)) {
             return 0;
         }

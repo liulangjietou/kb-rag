@@ -15,18 +15,24 @@ import java.util.regex.Pattern;
 final class AnswerCitationValidator {
     private static final Parser MARKDOWN = Parser.builder().build();
     private static final Pattern CITATION = Pattern.compile("\\[([0-9]+)\\]");
+    /** 识别中文公文文号年份（如 财税[2025]12号、国发[2024]3号），避免将正文中正常公文编号误杀为越界引用。 */
+    private static final Pattern OFFICIAL_DOC_YEAR = Pattern.compile("[\\u4e00-\\u9fa5]\\[(?:19|20)[0-9]{2}\\]");
     private static final int MAX_INDEX_DIGITS = 9;
 
     private AnswerCitationValidator() { }
 
-    /** 仅检查 Markdown 正文；代码、链接和图片内容不是本轮引用控件。 */
+    /** 仅检查 Markdown 正文；代码、链接、图片及公文年份文号不是本轮引用控件。 */
     static void validate(String answer, int referenceCount) {
         if (answer == null || answer.isEmpty()) return;
         MARKDOWN.parse(answer).accept(new AbstractVisitor() {
             @Override
             public void visit(Text text) {
-                Matcher matcher = CITATION.matcher(text.getLiteral());
+                String literal = text.getLiteral();
+                Matcher matcher = CITATION.matcher(literal);
                 while (matcher.find()) {
+                    if (isOfficialDocYear(literal, matcher.start(), matcher.end())) {
+                        continue;
+                    }
                     String digits = matcher.group(1);
                     if (digits.length() > MAX_INDEX_DIGITS) throw invalidCitation();
                     int index = Integer.parseInt(digits);
@@ -40,6 +46,13 @@ final class AnswerCitationValidator {
             @Override
             public void visit(Image image) { /* 图片替代文本不属于回答引用。 */ }
         });
+    }
+
+    private static boolean isOfficialDocYear(String literal, int start, int end) {
+        if (start <= 0) {
+            return false;
+        }
+        return OFFICIAL_DOC_YEAR.matcher(literal.substring(start - 1, end)).matches();
     }
 
     private static BizException invalidCitation() {

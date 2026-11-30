@@ -15,12 +15,14 @@ from app.parsers.docx import DocxParser
 from app.parsers.excel import CsvParser, ExcelParser
 from app.parsers.html import HtmlParser
 from app.parsers.pdf import PdfParser
+from app.parsers.pptx import PptxParser
 from app.parsers.text import TextParser
 
 logger = logging.getLogger(__name__)
 
 _pdf_parser = PdfParser()
 _docx_parser = DocxParser()
+_pptx_parser = PptxParser()
 _text_parser = TextParser()
 _excel_parser = ExcelParser()
 _csv_parser = CsvParser()
@@ -30,6 +32,7 @@ _html_parser = HtmlParser()
 _REGISTRY: dict[str, BaseParser] = {
     "pdf": _pdf_parser,
     "docx": _docx_parser,
+    "pptx": _pptx_parser,
     "txt": _text_parser,
     "md": _text_parser,
     "sql": _text_parser,

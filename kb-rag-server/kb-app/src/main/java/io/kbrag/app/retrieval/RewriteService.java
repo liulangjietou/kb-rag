@@ -132,7 +132,7 @@ public class RewriteService {
             return RewriteOutcome.rewritten(cached);
         }
 
-        long timeoutMs = effectiveTimeoutMs();
+        long timeoutMs = effectiveTimeoutMs(!history.isEmpty());
         try {
             String raw = callWithTimeout(query, history, timeoutMs);
             String sanitized = sanitize(raw);
@@ -188,8 +188,13 @@ public class RewriteService {
      *
      * @return effective timeout in milliseconds
      */
-    private long effectiveTimeoutMs() {
-        return OfflineExecutionContext.isOffline() ? evalConfig.getOfflineTimeoutMs() : config.getRewriteTimeoutMs();
+    private long effectiveTimeoutMs(boolean hasHistory) {
+        if (OfflineExecutionContext.isOffline()) {
+            return evalConfig.getOfflineTimeoutMs();
+        }
+        return hasHistory
+                ? Math.max(config.getRewriteTimeoutMs(), config.getMultiTurnRewriteTimeoutMs())
+                : config.getRewriteTimeoutMs();
     }
 
     /**

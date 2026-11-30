@@ -48,8 +48,10 @@ public class MemoryPromptAssembler {
     /** Output contract of a fragment extraction that may revise old memories. */
     private static final String FRAGMENT_OUTPUT_WITH_UPDATE =
             "只输出一个 JSON 对象，格式为 {\"memories\":[{\"event\":\"ADD\",\"content\":\"...\"},"
-                    + "{\"event\":\"UPDATE\",\"node_id\":\"已有记忆的 node_id\",\"content\":\"...\"}]}。"
+                    + "{\"event\":\"UPDATE\",\"node_id\":\"已有记忆的 node_id\",\"content\":\"...\"},"
+                    + "{\"event\":\"DELETE\",\"node_id\":\"需要遗忘或已失效的 node_id\"}]}。"
                     + "与已有记忆重复的内容不要输出；与已有记忆矛盾或需要修正的，输出 UPDATE 并给出该条记忆的 node_id；"
+                    + "用户明确否认或要求忘掉的已有记忆，输出 DELETE 并给出 node_id；"
                     + "全新的内容输出 ADD。不要输出 JSON 以外的任何文字。";
 
     /** Output contract of a fragment extraction that only appends. */

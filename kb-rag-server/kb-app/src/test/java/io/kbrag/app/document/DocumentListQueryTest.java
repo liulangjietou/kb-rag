@@ -50,6 +50,7 @@ class DocumentListQueryTest {
                     process_status VARCHAR(32), visibility VARCHAR(32), publish_status VARCHAR(32),
                     review_note VARCHAR(128), effective_at TIMESTAMP, expires_at TIMESTAMP, trashed INT DEFAULT 0,
                     trashed_at TIMESTAMP, config_stale INT DEFAULT 0, fail_reason VARCHAR(128), source_key VARCHAR(128),
+                    tag_ids CLOB,
                     created_at TIMESTAMP, updated_at TIMESTAMP, lock_version INT DEFAULT 0, deleted INT DEFAULT 0)
                 """);
         jdbc.execute("CREATE TABLE t_kb_web_source (kb_id VARCHAR(64), doc_id VARCHAR(64), deleted INT DEFAULT 0)");

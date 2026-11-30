@@ -55,10 +55,11 @@ public class EmployeeEvidenceService {
                     ? integer(metadata.get(ChunkMetadataKeys.PAGE_NO), 1) : null;
             Integer sequence = integer(metadata.get(CHUNK_SEQ), 0);
             Object title = metadata.get(ChunkMetadataKeys.TITLE);
+            List<String> imageUrls = stringList(metadata.get(ChunkMetadataKeys.IMAGE_URLS));
             citations.add(new EmployeeCitation(document.getDocId(), version.getVersionId(), node.getChunkId(),
                     document.getKbId(), document.getFileName(), version.getVersion(), document.getUpdatedAt(),
                     version.getCreatedAt(), title instanceof String text ? text : null, page,
-                    sequence == null ? null : sequence + 1, node.getContent(), false));
+                    sequence == null ? null : sequence + 1, node.getContent(), false, imageUrls));
         }
         if (!canRead(principal, citations, documentMap, versionMap)) throw unavailable();
         return List.copyOf(citations);
@@ -121,6 +122,19 @@ public class EmployeeEvidenceService {
         } catch (NumberFormatException ignored) {
             return null;
         }
+    }
+
+    private List<String> stringList(Object raw) {
+        if (!(raw instanceof List<?> items) || items.isEmpty()) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>(items.size());
+        for (Object item : items) {
+            if (item instanceof String text && !text.isBlank()) {
+                result.add(text);
+            }
+        }
+        return List.copyOf(result);
     }
 
     private BizException unavailable() {

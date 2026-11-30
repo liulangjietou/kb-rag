@@ -27,11 +27,13 @@ public class ParserRegistry {
 
     private final Map<String, DocumentParser> registry;
 
-    public ParserRegistry(PdfParser pdfParser, DocxParser docxParser, TextParser textParser,
-                          ExcelParser excelParser, CsvParser csvParser, HtmlParser htmlParser) {
+    public ParserRegistry(PdfParser pdfParser, DocxParser docxParser, PptxParser pptxParser,
+                          TextParser textParser, ExcelParser excelParser, CsvParser csvParser,
+                          HtmlParser htmlParser) {
         this.registry = Map.ofEntries(
                 Map.entry("pdf", pdfParser),
                 Map.entry("docx", docxParser),
+                Map.entry("pptx", pptxParser),
                 Map.entry("txt", textParser),
                 Map.entry("md", textParser),
                 Map.entry("sql", textParser),

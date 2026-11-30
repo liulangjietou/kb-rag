@@ -88,8 +88,14 @@ public class EmployeeRunCoordinator implements AutoCloseable {
 
     /** 已提交的首次请求才进入执行器，重复 HTTP 请求不能再次调用模型。 */
     public void submit(EmployeeConversationScope scope, UserPrincipal principal, EmployeeConversationLedger.AcceptedRun accepted) {
+        submit(scope, principal, accepted, null);
+    }
+
+    /** 已提交的首次请求才进入执行器，支持可选附带图片参与多模态/视觉检索。 */
+    public void submit(EmployeeConversationScope scope, UserPrincipal principal,
+                       EmployeeConversationLedger.AcceptedRun accepted, List<String> images) {
         if (!accepted.created()) return;
-        Execution execution = new Execution(scope, principal, accepted.run());
+        Execution execution = new Execution(scope, principal, accepted.run(), images);
         if (closed.get()) {
             ledger.interruptOwned(scope, execution.conversationId, execution.runId, execution.owner);
             return;
@@ -154,7 +160,7 @@ public class EmployeeRunCoordinator implements AutoCloseable {
         var context = history.modelContext(principal, execution.scope, execution.conversationId, execution.turn);
         execution.sources = context.dependencies();
         KnowledgeCallCommand command = KnowledgeCallCommand.builder().appId(execution.scope.appId())
-                .query(execution.question).messages(context.messages()).build();
+                .query(execution.question).images(execution.images).messages(context.messages()).build();
         knowledge.employeeStream(execution.target, command,
                 retrieved -> saveEvidence(execution, retrieved), execution::append, execution.cancellation);
         synchronized (execution) {
@@ -310,6 +316,7 @@ public class EmployeeRunCoordinator implements AutoCloseable {
         private final String owner = UUID.randomUUID().toString();
         private final int turn;
         private final String question;
+        private final List<String> images;
         private final EmployeeRunTarget target;
         private final ChatCancellation cancellation = new ChatCancellation();
         private final StringBuilder answer = new StringBuilder();
@@ -323,13 +330,15 @@ public class EmployeeRunCoordinator implements AutoCloseable {
         private long sequence;
         private int savedLength;
 
-        private Execution(EmployeeConversationScope scope, UserPrincipal principal, EmployeeConversationRun run) {
+        private Execution(EmployeeConversationScope scope, UserPrincipal principal,
+                          EmployeeConversationRun run, List<String> images) {
             this.scope = scope;
             submittedBy = principal;
             conversationId = run.getConversationId();
             runId = run.getRunId();
             turn = run.getTurnNo();
             question = run.getQuestion();
+            this.images = images == null ? List.of() : List.copyOf(images);
             target = JsonUtil.parse(run.getTargetJson(), EmployeeRunTarget.class);
         }
 

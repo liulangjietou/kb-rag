@@ -74,6 +74,16 @@ public class MemoryExtractionParser {
                         MAX_MEMORIES_PER_ANSWER);
                 break;
             }
+            MemoryEventType event = eventOf(node);
+            if (event == MemoryEventType.DELETE) {
+                String nodeId = text(node, FIELD_NODE_ID);
+                if (allowUpdate && nodeId != null && knownNodeIds.contains(nodeId)) {
+                    commands.add(new MemoryCommand(MemoryEventType.DELETE, nodeId, null));
+                } else {
+                    log.info("memory extraction delete ignored, reason=unknown or forbidden target");
+                }
+                continue;
+            }
             String content = text(node, FIELD_CONTENT);
             if (content == null) {
                 continue;
@@ -83,7 +93,6 @@ public class MemoryExtractionParser {
                         content.length());
                 continue;
             }
-            MemoryEventType event = eventOf(node);
             if (event == MemoryEventType.UPDATE) {
                 String nodeId = text(node, FIELD_NODE_ID);
                 if (!allowUpdate || nodeId == null || !knownNodeIds.contains(nodeId)) {
@@ -183,6 +192,9 @@ public class MemoryExtractionParser {
         String literal = text(node, FIELD_EVENT);
         if (literal != null && MemoryEventType.UPDATE.name().equalsIgnoreCase(literal)) {
             return MemoryEventType.UPDATE;
+        }
+        if (literal != null && MemoryEventType.DELETE.name().equalsIgnoreCase(literal)) {
+            return MemoryEventType.DELETE;
         }
         return MemoryEventType.ADD;
     }

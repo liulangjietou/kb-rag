@@ -55,11 +55,17 @@ public class EmployeeConversationService {
 
     /** 首次接受才调度，重放请求只返回原运行的当前持久视图。 */
     public EmployeeConversationHistory.RunView submit(String appId, String conversationId, String requestId, String question) {
+        return submit(appId, conversationId, requestId, question, null);
+    }
+
+    /** 支持可选附带图片（base64）的员工提问入口，仅首次接受时透传给执行器。 */
+    public EmployeeConversationHistory.RunView submit(String appId, String conversationId, String requestId,
+                                                      String question, List<String> images) {
         UserPrincipal principal = access.current();
         EmployeeConversationScope scope = access.scope(principal, appId);
         var accepted = ledger.acceptCurrent(scope, conversationId, requestId, question,
                 () -> access.releasedTarget(principal, appId));
-        coordinator.submit(scope, principal, accepted);
+        coordinator.submit(scope, principal, accepted, images);
         return history.present(principal, ledger.get(scope, conversationId, accepted.run().getRunId()));
     }
 

@@ -58,6 +58,10 @@ MINIO_CONTAINER="${MINIO_CONTAINER:-kb-rag-minio}"
 MINIO_ACCESS_KEY="${MINIO_ACCESS_KEY:-CHANGE_ME_minio_access_key}"
 MINIO_SECRET_KEY="${MINIO_SECRET_KEY:-CHANGE_ME_minio_secret_key}"
 MINIO_BUCKET="${MINIO_BUCKET:-kb-files}"
+# Qdrant 可选（full 模式下启用；为空时跳过 Qdrant 快照）
+QDRANT_URI="${QDRANT_URI:-}"
+QDRANT_API_KEY="${QDRANT_API_KEY:-}"
+QDRANT_SNAPSHOT_TIMEOUT_SEC="${QDRANT_SNAPSHOT_TIMEOUT_SEC:-600}"
 # mc 客户端镜像版本固定（与 compose minio server RELEASE.2024-05-10 同期，避免协议漂移）
 MC_IMAGE="${MC_IMAGE:-minio/mc:RELEASE.2024-05-09T17-04-24Z}"
 # docker-compose.lite.yml 里固定的用户自定义网络名，backup 用 mc 容器需加入才能按服务名寻址 MinIO
@@ -121,6 +125,7 @@ dir_size_bytes() {
 MYSQL_STATUS="failed"; MYSQL_SIZE=0; MYSQL_REL_PATH="mysql/${MYSQL_DB}.sql.gz"
 ES_STATUS="failed"; ES_SIZE=0
 MINIO_STATUS="failed"; MINIO_SIZE=0; MINIO_REL_PATH="minio/${MINIO_BUCKET}"
+QDRANT_STATUS="skipped"; QDRANT_SIZE=0; QDRANT_REL_PATH="qdrant"
 
 # ---------------------------------------------------------------------
 # 1. MySQL 全量备份（--single-transaction：InnoDB 一致性快照，不锁表）
@@ -243,6 +248,71 @@ backup_minio() {
 }
 
 # ---------------------------------------------------------------------
+# 3b. Qdrant 快照（full 模式启用 QDRANT_URI 时执行）：备份全部 kb_* 集合（含正式版 s{seq} 快照）
+# ---------------------------------------------------------------------
+backup_qdrant() {
+  if [[ -z "${QDRANT_URI}" ]]; then
+    QDRANT_STATUS="skipped"
+    log_info "QDRANT_URI not set, skipping Qdrant snapshot (lite mode)"
+    return 0
+  fi
+  local out_dir="${RUN_DIR}/${QDRANT_REL_PATH}"
+  mkdir -p "${out_dir}"
+  local -a auth_args=()
+  if [[ -n "${QDRANT_API_KEY}" ]]; then
+    auth_args=(-H "api-key: ${QDRANT_API_KEY}")
+  fi
+  local cols_json="${out_dir}/collections.json"
+  local http_code
+  http_code="$(curl -s -o "${cols_json}" -w '%{http_code}' "${auth_args[@]}" "${QDRANT_URI}/collections")"
+  if [[ "${http_code}" != "200" ]]; then
+    log_error "qdrant collections listing failed (http ${http_code}), see ${cols_json}"
+    QDRANT_STATUS="failed"
+    return 1
+  fi
+  local -a collections=()
+  while IFS= read -r col; do
+    [[ "${col}" == kb_* ]] && collections+=("${col}")
+  done < <(grep -o '"name":"[^"]*"' "${cols_json}" | sed -E 's/"name":"([^"]*)"/\1/')
+  if (( ${#collections[@]} == 0 )); then
+    QDRANT_STATUS="ok"
+    log_info "qdrant has no kb_* collections to snapshot"
+    return 0
+  fi
+  for col in "${collections[@]}"; do
+    local snap_resp="${out_dir}/${col}.snapshot.json"
+    local snap_code
+    snap_code="$(curl -s -o "${snap_resp}" -w '%{http_code}' --max-time "${QDRANT_SNAPSHOT_TIMEOUT_SEC}" \
+      -X POST "${auth_args[@]}" "${QDRANT_URI}/collections/${col}/snapshots")"
+    if [[ "${snap_code}" != "200" ]]; then
+      log_error "qdrant snapshot create failed for ${col} (http ${snap_code}), see ${snap_resp}"
+      QDRANT_STATUS="failed"
+      return 1
+    fi
+    local snap_name
+    snap_name="$(grep -o '"name":"[^"]*"' "${snap_resp}" | head -1 | sed -E 's/"name":"([^"]*)"/\1/')"
+    if [[ -z "${snap_name}" ]]; then
+      log_error "qdrant snapshot name missing for ${col}, see ${snap_resp}"
+      QDRANT_STATUS="failed"
+      return 1
+    fi
+    local dl_code
+    dl_code="$(curl -s -o "${out_dir}/${col}.snapshot" -w '%{http_code}' --max-time "${QDRANT_SNAPSHOT_TIMEOUT_SEC}" \
+      "${auth_args[@]}" "${QDRANT_URI}/collections/${col}/snapshots/${snap_name}")"
+    if [[ "${dl_code}" != "200" ]]; then
+      log_error "qdrant snapshot download failed for ${col}/${snap_name} (http ${dl_code})"
+      QDRANT_STATUS="failed"
+      return 1
+    fi
+    # 清理 Qdrant 容器内临时快照，避免数据卷膨胀
+    curl -s -o /dev/null -X DELETE "${auth_args[@]}" "${QDRANT_URI}/collections/${col}/snapshots/${snap_name}" || true
+  done
+  QDRANT_SIZE="$(dir_size_bytes "${out_dir}")"
+  QDRANT_STATUS="ok"
+  log_info "qdrant backup done: ${#collections[@]} collections (${QDRANT_SIZE} bytes)"
+}
+
+# ---------------------------------------------------------------------
 # 4. manifest.json：三段状态 + 体积，恢复前先读它核对完整性
 # ---------------------------------------------------------------------
 write_manifest() {
@@ -268,6 +338,11 @@ write_manifest() {
       "path": "${MINIO_REL_PATH}",
       "size_bytes": ${MINIO_SIZE},
       "bucket": "${MINIO_BUCKET}"
+    },
+    "qdrant": {
+      "status": "${QDRANT_STATUS}",
+      "path": "${QDRANT_REL_PATH}",
+      "size_bytes": ${QDRANT_SIZE}
     }
   }
 }
@@ -298,6 +373,7 @@ FAILED=0
 backup_mysql       || FAILED=1
 backup_es_snapshot || FAILED=1
 backup_minio       || FAILED=1
+backup_qdrant      || FAILED=1
 
 write_manifest
 rotate
