@@ -1,0 +1,708 @@
+{
+  "version": "1.0",
+  "suite_id": "01-single-turn-retrieval",
+  "dataset_name": "企业回归-01-基础检索与精准定位",
+  "description": "32 条单轮 SPAN 锚定用例，均衡覆盖行政人事、客户服务售后与技术运维三大业务域及全部 9 篇多格式文档，重点检验混合检索的精确词法召回、口语语义泛化与例外条款定位能力。",
+  "cases": [
+    {
+      "case_id": "ent-01-001",
+      "domain": "hr",
+      "category": "fact_lookup",
+      "difficulty": "easy",
+      "query": "公司弹性打卡允许几点到岗，每天要工作满几个小时？",
+      "messages": null,
+      "expected_answer": "工作日周一至周五可在 09:00 至 10:00 弹性到岗，当日须满 8 小时有效工作时间（不含 12:00-13:30 午休）。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": "工作日周一至周五，员工可在每日 09:00 至 10:00 之间弹性到岗，当日须满足 8 小时有效工作时间（不含午休时间 12:00 至 13:30）"
+        }
+      ],
+      "note": "[hr][fact_lookup][easy] 弹性工时到岗窗口与有效工时"
+    },
+    {
+      "case_id": "ent-01-002",
+      "domain": "hr",
+      "category": "rule_boundary",
+      "difficulty": "medium",
+      "query": "一个月迟到几次或者多少分钟以内不扣钱？超了怎么扣？",
+      "messages": null,
+      "expected_answer": "每自然月享有 3 次累计不超过 30 分钟的免扣款容错；单次超 30 分钟或第 4 次起每 30 分钟扣当日基本工资的 10%（不足 30 分钟按 30 分钟计），单次超 2 小时未请假按旷工半日处理。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": "每自然月享有 3 次累计不超过 30 分钟的迟到免扣款容错额度；单次迟到超过 30 分钟，或当月第 4 次起迟到，按每 30 分钟扣除当日基本工资的 10% 核算（不足 30 分钟按 30 分钟计）"
+        }
+      ],
+      "note": "[hr][rule_boundary][medium] 迟到容错边界与扣款比例"
+    },
+    {
+      "case_id": "ent-01-003",
+      "domain": "hr",
+      "category": "paraphrase",
+      "difficulty": "medium",
+      "query": "忘记打卡最晚什么时候能在系统里补签，一个月有次数限制吗？",
+      "messages": null,
+      "expected_answer": "须在缺卡次日起 5 个工作日内通过 OA 提交，最晚不超过次月第 2 个工作日 18:00；每人每自然月最多 4 次个人原因补卡，超出须部门总监审批。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": "员工须在缺卡次日起 5 个工作日内通过 OA 提交补卡申请，且最晚不得超过次月第 2 个工作日 18:00；每人每自然月最多允许提交 4 次个人原因补卡，超出部分须由部门总监审批。"
+        }
+      ],
+      "note": "[hr][paraphrase][medium] 口语问法：补签对应补卡规则"
+    },
+    {
+      "case_id": "ent-01-004",
+      "domain": "hr",
+      "category": "rule_boundary",
+      "difficulty": "medium",
+      "query": "当年没休完的年假会直接作废吗，最晚可以顺延到哪一天？",
+      "messages": null,
+      "expected_answer": "会自动顺延至次年 3 月 31 日，逾期未休自动清零且不折现；若因公司核心项目需要经部门总监书面审批延后，可延至次年 6 月 30 日或按日工资 300% 折算补偿。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": "当年未休完的年休假自动顺延至次年 3 月 31 日，逾期未休且非因公司书面安排原因取消的，顺延额度自动清零，不折算现金补偿。因公司核心项目需要经部门总监书面审批延后休假的，可申请延长至次年 6 月 30 日或按日工资 300% 折算未休年假补偿。"
+        }
+      ],
+      "note": "[hr][rule_boundary][medium] 年假顺延清零与总监审批例外"
+    },
+    {
+      "case_id": "ent-01-005",
+      "domain": "hr",
+      "category": "fact_lookup",
+      "difficulty": "medium",
+      "query": "连续请 3 天病假需要提交什么医院证明，不交会怎样？",
+      "messages": null,
+      "expected_answer": "单次连续病假超过 2 天（含第 3 天）须在复工后 3 个工作日内上传二级甲等及以上医院的诊断证明、挂号单及病休建议书；未按要求补充的转为事假处理。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": "单次连续病假超过 2 天（含第 3 天）须在复工后 3 个工作日内上传二级甲等及以上医院出具的诊断证明、挂号单及病休建议书，未按要求补充证明的转为事假处理。"
+        }
+      ],
+      "note": "[hr][fact_lookup][medium] 病假材料阈值与未交后果"
+    },
+    {
+      "case_id": "ent-01-006",
+      "domain": "hr",
+      "category": "fact_lookup",
+      "difficulty": "easy",
+      "query": "工作日晚上加班到几点可以报销打车，单次限额多少钱？",
+      "messages": null,
+      "expected_answer": "工作日 21:00 及以后下班可使用企业打车额度报销单程返家交通费，单次上限 150 元，仅限本人公司至居住地路线。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": "工作日 21:00 及以后下班，员工可使用企业打车额度报销单程返家交通费（单次上限 150 元，仅限本人公司至居住地路线）。"
+        }
+      ],
+      "note": "[hr][fact_lookup][easy] 夜间加班打车时间与金额上限"
+    },
+    {
+      "case_id": "ent-01-007",
+      "domain": "hr",
+      "category": "fact_lookup",
+      "difficulty": "easy",
+      "query": "公司报销发票的完整抬头和纳税人识别号是什么？",
+      "messages": null,
+      "expected_answer": "发票购买方抬头必须完整填写为“云帆智联科技有限公司”，纳税人识别号为 91310115MA9X8K2L00。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+            "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+          },
+          "span": "发票购买方抬头必须完整填写为“云帆智联科技有限公司”，纳税人识别号为 91310115MA9X8K2L00，抬头简写或税号缺失的发票将被退单。"
+        }
+      ],
+      "note": "[hr][fact_lookup][easy] 精确实体匹配：税号与公司全称（docx）"
+    },
+    {
+      "case_id": "ent-01-008",
+      "domain": "hr",
+      "category": "rule_boundary",
+      "difficulty": "medium",
+      "query": "出差回来最晚几天内要提交报销单，年底的发票跨年什么时候截止？",
+      "messages": null,
+      "expected_answer": "须在出差返回之日起 15 个自然日内提交（超 30 日入口自动冻结须财务总监解锁）；当年发生的费用票据最晚须在次年 1 月 15 日 18:00 前完成线上提交与纸质单据寄送，逾期跨年发票不予受理。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+            "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+          },
+          "span": "差旅费用报销单须在出差返回之日起 15 个自然日内提交至财务审核，逾期超过 30 个自然日未提交且无合理书面说明的，系统将自动冻结该笔出差单的报销入口，须经财务总监特批方可解锁。所有当年发生的费用票据须在次年 1 月 15 日 18:00 前完成线上提交与纸质单据寄送，逾期跨年发票财务一律不予受理。"
+        }
+      ],
+      "note": "[hr][rule_boundary][medium] 报销时效与跨年截止日（docx）"
+    },
+    {
+      "case_id": "ent-01-009",
+      "domain": "hr",
+      "category": "paraphrase",
+      "difficulty": "medium",
+      "query": "如果出差时纸质火车票弄丢了还能报销吗，要补什么手续？",
+      "messages": null,
+      "expected_answer": "可以报销。须向出票方或客运单位申请加盖财务专用章的记账联复印件或电子行程凭证，并附本人签署的遗失情况说明，经部门总监签批后方可入账报销。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+            "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+          },
+          "span": "若不慎遗失纸质火车票或机票行程单，员工须向出票方或客运单位申请加盖财务专用章的记账联复印件或电子行程凭证，并附上本人签署的遗失情况说明，经部门总监签批后方可入账报销。"
+        }
+      ],
+      "note": "[hr][paraphrase][medium] 票据遗失补救流程（docx）"
+    },
+    {
+      "case_id": "ent-01-010",
+      "domain": "hr",
+      "category": "rule_boundary",
+      "difficulty": "medium",
+      "query": "展会期间酒店涨价超过住宿上限了怎么处理，最多能上浮多少？",
+      "messages": null,
+      "expected_answer": "可在出发前发起超标特批，上浮幅度不超过原标准 20% 且经部门总监审批通过后可全额报销；未经特批直接超标的，超出部分由员工自付。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+            "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+          },
+          "span": "在大型展会期间或目的地酒店房源紧张导致基础房型高于标准上限的，员工可在出发前发起超标特批，上浮幅度不超过原标准 20% 且经部门总监审批通过后可全额报销；未经特批直接超标入住的，超出限额部分一律由员工自付。"
+        }
+      ],
+      "note": "[hr][rule_boundary][medium] 住宿超标特批幅度与自付规则（docx）"
+    },
+    {
+      "case_id": "ent-01-011",
+      "domain": "hr",
+      "category": "fact_lookup",
+      "difficulty": "easy",
+      "query": "员工在公司干满 5 周年和 10 周年分别发多少司龄礼金？",
+      "messages": null,
+      "expected_answer": "满 5 周年发放 3000 元礼金，满 10 周年发放 8000 元礼金及定制金质徽章。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-03-expense-matrix.xlsx",
+            "content_hash_sha256": "5b6582c0fe665f27063f496144889a09b95d3cf676de5d87b28d7d62f55b5159"
+          },
+          "span": "员工满1周年发放500元礼金，满3周年发放1500元，满5周年发放3000元，满10周年发放8000元及定制金质徽章。"
+        }
+      ],
+      "note": "[hr][fact_lookup][easy] 司龄礼金标准（xlsx Sheet2）"
+    },
+    {
+      "case_id": "ent-01-012",
+      "domain": "cs",
+      "category": "fact_lookup",
+      "difficulty": "easy",
+      "query": "7 天无理由退货的起算时间是什么时候，退货运费谁来出？",
+      "messages": null,
+      "expected_answer": "自签收商品次日零点起 7 个自然日内可发起；无理由退货的退回运费由买家承担，原包邮订单不扣除商家初始发货运费。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "个人消费者及标准订单客户自签收商品次日零点起 7 个自然日内，在保持商品主体完好、原厂包装及随机配件齐全、未激活绑定企业专属授权的前提下，可发起 7 天无理由退货。无理由退货产生的退回运费由买家承担"
+        }
+      ],
+      "note": "[cs][fact_lookup][easy] 7天无理由起算与运费归属"
+    },
+    {
+      "case_id": "ent-01-013",
+      "domain": "cs",
+      "category": "rule_boundary",
+      "difficulty": "medium",
+      "query": "哪些商品或订单不支持 7 天无理由退货？",
+      "messages": null,
+      "expected_answer": "共 5 类不支持（法定质量问题除外）：1. 已激活或已查看密钥的软件授权码与云服务兑换码；2. 定制刻字、喷涂 Logo 或预刷私有固件的硬件；3. 拆封后影响二次销售的一次性耗材；4. 签署对公年度框架合同的企业大宗采购订单；5. 随主商品附赠的赠品单独退货或折现。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "已激活或已查看密钥的软件授权码与云服务兑换码"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "按客户需求定制刻字、喷涂企业 Logo 或预刷私有固件的定制硬件"
+        }
+      ],
+      "note": "[cs][rule_boundary][medium] 7天无理由例外清单"
+    },
+    {
+      "case_id": "ent-01-014",
+      "domain": "cs",
+      "category": "exact_term",
+      "difficulty": "medium",
+      "query": "企业硬件 30 天内出现 DOA 故障走什么换新流程，能不能先发备机？",
+      "messages": null,
+      "expected_answer": "智能网关、会议一体机及边缘计算盒在签收 30 个自然日内出现 DOA 或核心主板故障，经技术支持远程核验并出具 DOA 工单号后可走绿色通道免费换发全新整机，签署备机回收协议后可在收到故障件前先行寄出备机。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "针对智能网关、会议一体机及边缘计算盒三类企业硬件，自签收之日起 30 个自然日内出现开箱即损（DOA，Dead On Arrival）或核心主板故障的，经技术支持远程核验并出具 DOA 工单号后，可直接走绿色通道免费换发全新整机，云帆智联在收到退回故障件前即可先行寄出备机（需签署备机回收协议）。"
+        }
+      ],
+      "note": "[cs][exact_term][medium] 专有名词 DOA 绿色通道与先寄备机条件"
+    },
+    {
+      "case_id": "ent-01-015",
+      "domain": "cs",
+      "category": "rule_boundary",
+      "difficulty": "medium",
+      "query": "组合支付的订单只退其中一件商品，用的满减优惠券和积分会退回吗？",
+      "messages": null,
+      "expected_answer": "部分商品退款时，满减优惠券不予返还（仅全额退款且在有效期内才于 2 小时内自动返还），退款按实付占比分摊；积分抵扣部分退款成功后原数退回，但不延长原始过期日期。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "若订单仅发生**部分商品退款**，满减优惠券不予返还，退款金额按各商品实付金额占比分摊计算。使用会员积分抵扣的部分，退款成功后原数退回积分账户，但不顺延该批积分的原始过期日期。"
+        }
+      ],
+      "note": "[cs][rule_boundary][medium] 部分退款优惠券不退与积分有效期规则"
+    },
+    {
+      "case_id": "ent-01-016",
+      "domain": "cs",
+      "category": "fact_lookup",
+      "difficulty": "medium",
+      "query": "已经抵扣了的增值税专用发票发生退款，冲红流程要怎么走？",
+      "messages": null,
+      "expected_answer": "须由客户先在电子税务局开具《红字发票信息确认单》，云帆财务收到确认单编号后 3 个工作日内完成冲红与打款。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "已开具增值税专用发票且客户已完成税务勾选抵扣的，须由客户先在电子税务局开具《红字发票信息确认单》，云帆财务收到确认单编号后 3 个工作日内完成冲红与打款。"
+        }
+      ],
+      "note": "[cs][fact_lookup][medium] 已抵扣专票红字冲红流程"
+    },
+    {
+      "case_id": "ent-01-017",
+      "domain": "cs",
+      "category": "paraphrase",
+      "difficulty": "easy",
+      "query": "自己刷了第三方固件把机器刷成砖了，还在两年保修期内能免费修吗？维修费怎么算？",
+      "messages": null,
+      "expected_answer": "不能免费保修，自行刷入第三方非官方固件导致设备变砖属于脱保范围。可选择官方付费维修：检测费 80 元（同意维修免收检测费，放弃维修收取 80 元并寄回），更换的官方备件享 90 天独立部件质保。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "自行刷入第三方非官方固件导致设备变砖、超过质保期限的自然老化。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "脱保设备可选择官方付费维修：检测费 80 元（客户同意维修则免收检测费，放弃维修则收取检测费并原件寄回）；更换后的官方备件享有 90 天独立部件质保。"
+        }
+      ],
+      "note": "[cs][paraphrase][easy] 口语刷砖脱保判定与检测费"
+    },
+    {
+      "case_id": "ent-01-018",
+      "domain": "cs",
+      "category": "fact_lookup",
+      "difficulty": "easy",
+      "query": "企业版（Enterprise）客户遇到 P1 故障，首次响应和升级 L2 的时限分别是多久？",
+      "messages": null,
+      "expected_answer": "企业版客户享有 7×24 小时响应，15 分钟内首次响应，30 分钟内未能缓解自动升级至 L2 并抄送值班经理，目标 2 小时内恢复服务或提供规避方案。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-02-sla-and-escalation.docx",
+            "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+          },
+          "span": "企业版（Enterprise）客户享受 7×24 小时响应，15 分钟内首次响应，若 30 分钟内未能缓解则自动升级至 L2 并抄送值班经理，目标在 2 小时内恢复服务或提供规避方案；"
+        }
+      ],
+      "note": "[cs][fact_lookup][easy] Enterprise P1 SLA 时限（docx）"
+    },
+    {
+      "case_id": "ent-01-019",
+      "domain": "cs",
+      "category": "rule_boundary",
+      "difficulty": "medium",
+      "query": "服务补偿（Service Credit）最晚什么时候申请？能不能折成现金退到银行卡？",
+      "messages": null,
+      "expected_answer": "须在故障发生所在自然月的次月 15 日 23:59 前提交正式补偿申请工单，逾期视为放弃；补偿仅以代金券或账单抵扣额度形式抵扣后续续费或升级账单，不支持折现或退回银行账户。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-02-sla-and-escalation.docx",
+            "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+          },
+          "span": "客户须在故障发生所在自然月的次月 15 日 23:59 前通过控制台提交正式补偿申请工单，并注明故障起止时间与受影响的租户 ID；逾期未申请视为自动放弃当月补偿。服务补偿经核实批准后，统一以代金券或账单抵扣额度形式抵扣后续续费或升级账单，不支持折现或退回银行账户。"
+        }
+      ],
+      "note": "[cs][rule_boundary][medium] Service Credit 截止期与不可折现规则（docx）"
+    },
+    {
+      "case_id": "ent-01-020",
+      "domain": "cs",
+      "category": "rule_boundary",
+      "difficulty": "medium",
+      "query": "提前公告的计划内维护导致服务停机，算不算 SLA 违约？要提前多久通知？",
+      "messages": null,
+      "expected_answer": "不算 SLA 违约。提前至少 72 小时在状态页及邮件公告的计划内维护窗口不计入 SLA 违约统计。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-02-sla-and-escalation.docx",
+            "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+          },
+          "span": "以下情形导致的不可用不计入 SLA 违约统计：提前至少 72 小时在状态页及邮件公告的计划内维护窗口、"
+        }
+      ],
+      "note": "[cs][rule_boundary][medium] 计划维护免责与 72 小时前置公告（docx）"
+    },
+    {
+      "case_id": "ent-01-021",
+      "domain": "cs",
+      "category": "fact_lookup",
+      "difficulty": "medium",
+      "query": "技术支持为了排查问题要导出客户诊断日志，有什么授权和销毁要求？",
+      "messages": null,
+      "expected_answer": "必须由客户方主管理员在工单中回复明确书面授权，临时排查权限有效期不得超过 24 小时，导出的诊断日志包须在问题关闭后 7 个自然日内彻底销毁。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-02-sla-and-escalation.docx",
+            "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+          },
+          "span": "必须由客户方主管理员在工单中回复明确书面授权，临时排查权限有效期不得超过 24 小时，导出的诊断日志包须在问题关闭后 7 个自然日内从支持系统彻底销毁。"
+        }
+      ],
+      "note": "[cs][fact_lookup][medium] 隐私授权、24h 权限与 7 日销毁（docx）"
+    },
+    {
+      "case_id": "ent-01-022",
+      "domain": "ops",
+      "category": "exact_term",
+      "difficulty": "easy",
+      "query": "开放平台接口报错 YF-40103 是什么原因，应该怎么排查？",
+      "messages": null,
+      "expected_answer": "YF-40103（HTTP 401）表示请求签名时间戳 X-YF-Timestamp 与服务端时间偏差超过正负 300 秒。应排查客户端宿主机 NTP 同步状态，并确认传参为 10 位秒级 Unix 时间戳而非 13 位毫秒级时间戳。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "| `YF-40103` | 401 | 请求签名时间戳 `X-YF-Timestamp` 与服务端时间偏差超过正负 300 秒 | 排查客户端宿主机 NTP 同步状态，确认传参为 10 位秒级 Unix 时间戳而非 13 位毫秒级时间戳 |"
+        }
+      ],
+      "note": "[ops][exact_term][easy] 精确错误码 BM25 检索：YF-40103"
+    },
+    {
+      "case_id": "ent-01-023",
+      "domain": "ops",
+      "category": "exact_term",
+      "difficulty": "easy",
+      "query": "租户在安全中心添加了出口 IP 白名单后，报错 YF-40302 多久会恢复生效？",
+      "messages": null,
+      "expected_answer": "由租户管理员在控制台安全中心添加 CIDR 后 60 秒内生效；排障时可先核对网关日志中的 X-Forwarded-For 真实源 IP。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "| `YF-40302` | 403 | 调用方出口 IP 未配置在租户安全白名单中 | 核对网关日志中的 `X-Forwarded-For` 真实源 IP，由租户管理员在控制台安全中心添加 CIDR 后 60 秒内生效 |"
+        }
+      ],
+      "note": "[ops][exact_term][easy] 错误码 YF-40302 与白名单生效时长"
+    },
+    {
+      "case_id": "ent-01-024",
+      "domain": "ops",
+      "category": "exact_term",
+      "difficulty": "medium",
+      "query": "HMAC-SHA256 请求签名的四段字段顺序是什么？GET 请求没有 Body 怎么算摘要？",
+      "messages": null,
+      "expected_answer": "四段按顺序用换行符 \\n 连接：1. X-YF-AppId；2. X-YF-Timestamp（10位秒级）；3. X-YF-Nonce（至少16位随机串）；4. 请求体原文的 lowercase SHA-256 十六进制摘要。GET 或空请求体固定使用空字符串的 SHA-256 值 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "请求体原文的 lowercase SHA-256 十六进制摘要（GET 或空请求体时固定为空字符串的 SHA-256 值 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`）。"
+        }
+      ],
+      "note": "[ops][exact_term][medium] 签名拼接规范与空体 SHA-256 常量"
+    },
+    {
+      "case_id": "ent-01-025",
+      "domain": "ops",
+      "category": "rule_boundary",
+      "difficulty": "medium",
+      "query": "如果 Redis 集群挂了，API 网关的防重放校验会怎么降级？",
+      "messages": null,
+      "expected_answer": "自动降级为网关本地 Caffeine 缓存（容量 50 万条，TTL 600 秒），并立即触发 P2 级告警通知值班 SRE。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "当 Redis 集群短暂不可用时，防重放组件自动降级为网关本地 Caffeine 缓存（容量 50 万条，TTL 600 秒），并立即触发 P2 级告警通知值班 SRE。"
+        }
+      ],
+      "note": "[ops][rule_boundary][medium] 防重放 Redis 降级到 Caffeine 策略"
+    },
+    {
+      "case_id": "ent-01-026",
+      "domain": "ops",
+      "category": "fact_lookup",
+      "difficulty": "medium",
+      "query": "网关熔断器在什么条件下会跳闸进入 OPEN 状态，半开状态怎么才能恢复？",
+      "messages": null,
+      "expected_answer": "在 60 秒滑动窗口内有效请求数不少于 100 次且 5xx 错误率 ≥ 50% 时跳闸进入 OPEN 状态持续 30 秒；冷却期满进入 HALF_OPEN 放行 5 个探测请求，全部返回 2xx/4xx（非 5xx）才恢复 CLOSED，任意 1 个 5xx 或超时则重回 OPEN 并重新计时 30 秒。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "在 60 秒滑动统计窗口内，当有效请求数不少于 100 次且 5xx 错误率达到或超过 50% 时，熔断器自动跳闸进入断开态。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "30 秒冷却期满后进入半开态，网关放行 5 个真实探测请求；若 5 个探测请求全部返回 2xx/4xx（非 5xx），则恢复为闭合态；只要有任意 1 个探测请求返回 5xx 或超时，立即重新回到断开态并重新计时 30 秒。"
+        }
+      ],
+      "note": "[ops][fact_lookup][medium] 熔断器三态流转阈值"
+    },
+    {
+      "case_id": "ent-01-027",
+      "domain": "ops",
+      "category": "fact_lookup",
+      "difficulty": "medium",
+      "query": "为了防止缓存穿透和缓存雪崩，系统分别规范了哪些防护手段和参数？",
+      "messages": null,
+      "expected_answer": "防缓存穿透须部署布隆过滤器并对空查询写入 60 秒 TTL 的空值缓存；防缓存雪崩须在基准 TTL 上叠加 10% 至 20% 的随机抖动偏移量。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-02-incident-architecture-guide.pdf",
+            "content_hash_sha256": "ea83d1e1e5e4ffcd799b41e0167c7d63347c3bdfa090e9fcd91b9e2ebea66bd1"
+          },
+          "span": "核心读接口必须在前置层部署布隆过滤器（Bloom Filter），并对未命中的空查询写入短期空值缓存，空值缓存 TTL 统一设定为 60 秒以防穿透击垮数据库。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-02-incident-architecture-guide.pdf",
+            "content_hash_sha256": "ea83d1e1e5e4ffcd799b41e0167c7d63347c3bdfa090e9fcd91b9e2ebea66bd1"
+          },
+          "span": "为防止大批量 Key 同时失效造成缓存雪崩，所有业务缓存的过期时间必须在基准 TTL 上叠加 10% 至 20% 的随机抖动偏移量。"
+        }
+      ],
+      "note": "[ops][fact_lookup][medium] PDF 文本：缓存穿透与雪崩防护参数"
+    },
+    {
+      "case_id": "ent-01-028",
+      "domain": "ops",
+      "category": "fact_lookup",
+      "difficulty": "medium",
+      "query": "超过 500 万行的大表要做字段变更 DDL，规范要求用什么工具、在什么时间窗口执行？",
+      "messages": null,
+      "expected_answer": "严禁直接执行原生 ALTER TABLE 锁表语句，必须通过在线无锁变更工具（如 gh-ost）在凌晨 02:00 至 05:00 业务低峰窗口内实施。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-02-incident-architecture-guide.pdf",
+            "content_hash_sha256": "ea83d1e1e5e4ffcd799b41e0167c7d63347c3bdfa090e9fcd91b9e2ebea66bd1"
+          },
+          "span": "超过 500 万行的大表结构变更（DDL）严禁直接执行原生 ALTER TABLE 锁表语句，必须通过在线无锁变更工具（如 gh-ost）在凌晨 02:00 至 05:00 业务低峰窗口内实施。"
+        }
+      ],
+      "note": "[ops][fact_lookup][medium] PDF 文本：大表 DDL 工具与维护窗口"
+    },
+    {
+      "case_id": "ent-01-029",
+      "domain": "ops",
+      "category": "fact_lookup",
+      "difficulty": "easy",
+      "query": "核心交易链路的容灾 RPO 和 RTO 目标分别是多少，同城双活演练多久做一次？",
+      "messages": null,
+      "expected_answer": "RPO 不超过 5 分钟，RTO 不超过 15 分钟；每季度至少开展一次真实流量切流的同城双活切换演练并留存报告。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-02-incident-architecture-guide.pdf",
+            "content_hash_sha256": "ea83d1e1e5e4ffcd799b41e0167c7d63347c3bdfa090e9fcd91b9e2ebea66bd1"
+          },
+          "span": "容灾目标严格满足恢复点目标 RPO 不超过 5 分钟、恢复时间目标 RTO 不超过 15 分钟；平台基础团队每季度必须开展至少一次真实流量切流的同城双活切换演练并留存演练报告。"
+        }
+      ],
+      "note": "[ops][fact_lookup][easy] PDF 文本：RPO/RTO 与双活演练频率"
+    },
+    {
+      "case_id": "ent-01-030",
+      "domain": "ops",
+      "category": "fact_lookup",
+      "difficulty": "easy",
+      "query": "代码合并上线前的三项自动化质量门禁是什么？",
+      "messages": null,
+      "expected_answer": "1. 增量代码单元测试行覆盖率不低于 80%；2. 依赖安全扫描零高危及严重级 CVE 漏洞（CVSS >= 7.0 须修复或获安全负责人限时豁免）；3. 数据库变更遵循向后兼容原则，先发兼容结构再发应用代码，禁止单次发布直接删旧列。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-03-deployment-and-alerts.pdf",
+            "content_hash_sha256": "483001bee7000bc62e149bd2585f8bc37b7243e4f7b13b2d609e9fe3365cb239"
+          },
+          "span": "第一，本次变更的增量代码单元测试行覆盖率不低于 80%；第二，依赖安全扫描零高危及严重级 CVE 漏洞（CVSS 评分 7.0 及以上必须升级修复或提交安全负责人签批的限时豁免）；第三，涉及数据库表结构变更的发布必须遵守向后兼容原则，先发扩展兼容结构再发应用代码，禁止在单次发布中直接删除旧版本仍在读写的列。"
+        }
+      ],
+      "note": "[ops][fact_lookup][easy] PDF 文本：生产发布三项准入门禁"
+    },
+    {
+      "case_id": "ent-01-031",
+      "domain": "ops",
+      "category": "rule_boundary",
+      "difficulty": "medium",
+      "query": "做计划维护需要配置告警静默时，单次最长能静默几个小时？有什么必须填的内容？",
+      "messages": null,
+      "expected_answer": "单次静默窗口最长不得超过 4 小时，且必须在静默备注中填写已审批通过的变更单号（CHG 编号）；严禁对 P1 核心可用性探活告警设置永久静默。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-03-deployment-and-alerts.pdf",
+            "content_hash_sha256": "483001bee7000bc62e149bd2585f8bc37b7243e4f7b13b2d609e9fe3365cb239"
+          },
+          "span": "单次静默窗口最长不得超过 4 小时，且必须在静默备注中填写已审批通过的变更单号（CHG 编号）；严禁对 P1 核心可用性探活告警设置无过期时间的永久静默。"
+        }
+      ],
+      "note": "[ops][rule_boundary][medium] PDF 文本：告警静默时长上限与 CHG 单号"
+    },
+    {
+      "case_id": "ent-01-032",
+      "domain": "ops",
+      "category": "paraphrase",
+      "difficulty": "easy",
+      "query": "线上应用日志和安全审计日志在系统里分别保存多长时间？",
+      "messages": null,
+      "expected_answer": "应用运行日志在 ES 热节点保留 14 天，之后转存对象存储冷归档保留 180 天后清理；安全审计日志须完整保留 3 年（1095 天）以满足等保三级合规要求。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-03-deployment-and-alerts.pdf",
+            "content_hash_sha256": "483001bee7000bc62e149bd2585f8bc37b7243e4f7b13b2d609e9fe3365cb239"
+          },
+          "span": "应用运行日志在 Elasticsearch 热节点保留 14 天以支持秒级在线检索，满 14 天后自动转存至对象存储冷归档保留 180 天后自动清理；涉及登录认证、权限变更、数据导出及资金结算的安全审计日志须完整保留 3 年（1095 天）以满足等保三级合规审计要求。"
+        }
+      ],
+      "note": "[ops][paraphrase][easy] PDF 文本：热冷日志与审计留存周期"
+    }
+  ]
+}

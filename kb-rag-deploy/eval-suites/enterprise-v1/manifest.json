@@ -1,0 +1,110 @@
+{
+  "version": "1.0",
+  "suite_group": "enterprise-v1",
+  "default_kb_name": "云帆智联企业场景评测库（enterprise-v1）",
+  "default_kb_description": "涵盖企业行政人事、客户服务售后与技术运维排障三大真实业务域的 9 篇多格式文档（md/docx/pdf/xlsx），配套 96 条全维度回归评测用例。",
+  "documents": [
+    {
+      "file_name": "docs/hr-01-leave-and-attendance.md",
+      "file_ext": "md",
+      "domain": "hr",
+      "title": "云帆智联员工考勤与休假管理制度（2026 版）",
+      "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0",
+      "description": "弹性工时、迟到容错、补卡时限、各类法定/福利假期、加班调休与请假审批权限矩阵。"
+    },
+    {
+      "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+      "file_ext": "docx",
+      "domain": "hr",
+      "title": "云帆智联差旅与费用报销管理规范（2026 版）",
+      "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df",
+      "description": "差旅城市分级、事前审批、交通与住宿超标规则、餐补互斥、报销时效、发票抬头税号与遗失处理。"
+    },
+    {
+      "file_name": "docs/hr-03-expense-matrix.xlsx",
+      "file_ext": "xlsx",
+      "domain": "hr",
+      "title": "差旅与费用标准矩阵及福利津贴目录",
+      "content_hash_sha256": "5b6582c0fe665f27063f496144889a09b95d3cf676de5d87b28d7d62f55b5159",
+      "description": "双 Sheet 表格：按职级和城市分档的住宿/招待上限，以及通讯、体检、司龄礼金、内推与学习认证补贴。"
+    },
+    {
+      "file_name": "docs/cs-01-refund-and-warranty.md",
+      "file_ext": "md",
+      "domain": "cs",
+      "title": "云帆智联产品售后、退换货与质保政策（V3.2）",
+      "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad",
+      "description": "7天无理由与5类例外、15天换货、30天DOA换新、各渠道退款时效、券/积分返还、发票冲红与质保脱保政策。"
+    },
+    {
+      "file_name": "docs/cs-02-sla-and-escalation.docx",
+      "file_ext": "docx",
+      "domain": "cs",
+      "title": "云帆智联客户服务等级协议（SLA）与工单升级规范（V2.6）",
+      "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394",
+      "description": "P1-P4 故障定义、L1-L3 支持升级时限、月度可用性与服务补偿阶梯、免责条款及客户隐私访问红线。"
+    },
+    {
+      "file_name": "docs/cs-03-membership-and-billing.xlsx",
+      "file_ext": "xlsx",
+      "domain": "cs",
+      "title": "套餐权益与计费对比及工单补偿时效表",
+      "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487",
+      "description": "双 Sheet 表格：四档订阅版本的月费/年付折扣/席位/QPS/SSO/日志留存，以及故障响应与升降级生效规则。"
+    },
+    {
+      "file_name": "docs/ops-01-api-gateway-runbook.md",
+      "file_ext": "md",
+      "domain": "ops",
+      "title": "云帆智联 API 网关运维与故障排障手册（V2.4）",
+      "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b",
+      "description": "YF-4xxxx/5xxxx 核心错误码排障表、HMAC-SHA256 签名与防重放、令牌桶限流、熔断三态机与灰度回滚 SOP。"
+    },
+    {
+      "file_name": "docs/ops-02-incident-architecture-guide.pdf",
+      "file_ext": "pdf",
+      "domain": "ops",
+      "title": "云帆智联高可用架构与核心故障应急指南（V3.0）",
+      "content_hash_sha256": "ea83d1e1e5e4ffcd799b41e0167c7d63347c3bdfa090e9fcd91b9e2ebea66bd1",
+      "description": "全链路拓扑、缓存三大防护、HikariCP 与慢 SQL 治理、RPO/RTO 容灾目标，内嵌 2 张高清架构与 P1 应急泳道图。"
+    },
+    {
+      "file_name": "docs/ops-03-deployment-and-alerts.pdf",
+      "file_ext": "pdf",
+      "domain": "ops",
+      "title": "云帆智联生产发布准入、告警分级与日志合规规范（V1.8）",
+      "content_hash_sha256": "483001bee7000bc62e149bd2585f8bc37b7243e4f7b13b2d609e9fe3365cb239",
+      "description": "发布前三大自动化门禁、P1-P3 告警静默规范、热冷日志与审计留存合规，内嵌 1 张金丝雀灰度决策流程图。"
+    }
+  ],
+  "datasets": [
+    {
+      "suite_id": "01-single-turn-retrieval",
+      "file_name": "datasets/01-single-turn-retrieval.json",
+      "dataset_name": "企业回归-01-基础检索与精准定位",
+      "case_count": 32,
+      "focus": "单轮精确事实、专有名词/错误码（BM25）、口语同义改写（向量）与例外条款"
+    },
+    {
+      "suite_id": "02-multiturn-and-crossdoc",
+      "file_name": "datasets/02-multiturn-and-crossdoc.json",
+      "dataset_name": "企业回归-02-多轮对话与跨文档综合",
+      "case_count": 24,
+      "focus": "14 条多轮指代消解改写（multi_turn）+ 10 条跨文档多证据全召回"
+    },
+    {
+      "suite_id": "03-multimodal-and-table",
+      "file_name": "datasets/03-multimodal-and-table.json",
+      "dataset_name": "企业回归-03-图表理解与表格推理",
+      "case_count": 16,
+      "focus": "6 条 PDF 内嵌架构图/制度综述 DOCUMENT 锚定 + 10 条 Excel 多条件表格行检索"
+    },
+    {
+      "suite_id": "04-refusal-and-final-answer",
+      "file_name": "datasets/04-refusal-and-final-answer.json",
+      "dataset_name": "企业回归-04-防幻觉拒答与终答评分",
+      "case_count": 24,
+      "focus": "16 条四类陷阱无依据拒答（expected_refusal=true）+ 8 条计算/规则综合高难终答评分"
+    }
+  ]
+}

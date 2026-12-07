@@ -398,6 +398,10 @@ docker compose -f docker-compose.lite.yml --profile graph up -d
   脚本）。详见 [`demo/README.md`](demo/README.md)。`DEMO_DATA_DIR` 环境变量指向本
   目录（容器内默认 `/opt/kb-rag/demo`），供 `POST /api/v1/system/demo/import`
   一键导入使用（`docs/M3-CONTRACTS.md` §3.7）。
+- [`eval-suites/`](eval-suites/)：独立于 Demo 的企业场景全维度回归评测套组（`enterprise-v1`
+  含行政人事、客户服务售后、技术运维排障 3 大业务域 9 篇 md/docx/pdf/xlsx 语料 +
+  4 套共 96 条回归用例，覆盖单轮、多轮改写、跨文档多证据、PDF 图表/Excel 表格及防幻觉拒答，
+  配套纯标准库 CLI 脚本调用现有 `batch-import` 批量导入）。详见 [`eval-suites/README.md`](eval-suites/README.md)。
 - [`mappings/chat/memotrace.yml`](mappings/chat/memotrace.yml)：聊天记录（微信
   「留痕」/MemoTrace 类工具导出）列名映射模板，配合 kb-rag-parser
   `POST /api/v1/parse/chat` 的 `mapping_profile` 参数使用；如何为新来源新增映射

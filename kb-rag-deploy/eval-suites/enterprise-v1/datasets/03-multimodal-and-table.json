@@ -1,0 +1,358 @@
+{
+  "version": "1.0",
+  "suite_id": "03-multimodal-and-table",
+  "dataset_name": "企业回归-03-图表理解与表格推理",
+  "description": "16 条多模态与表格专项用例：6 条 DOCUMENT 级锚定用例（覆盖 PDF 内嵌架构图/应急泳道图/金丝雀灰度流程图 VLM 图文解析与制度综述）+ 10 条 Excel 多 Sheet 表格行级精准检索用例。",
+  "cases": [
+    {
+      "case_id": "ent-03-001",
+      "domain": "ops",
+      "category": "multimodal_diagram",
+      "difficulty": "medium",
+      "query": "高可用架构图里，外部请求进入业务编排核心层之前要依次经过哪两个组件，底层存储与容灾画了哪三个节点？",
+      "messages": null,
+      "expected_answer": "架构图显示外部请求依次经过「边缘 WAF / API 网关」（HMAC签验+令牌桶限流）和「统一鉴权中心」（JWT/SaToken+白名单）再进入业务编排核心层；底层存储与防护层包含 Redis Cluster 缓存层、MySQL 主从+只读副本、同城双活灾备中心（RPO<=5min/RTO<=15min），右侧接异步事件总线 Kafka。",
+      "expected_refusal": false,
+      "anchor_type": "DOCUMENT",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-02-incident-architecture-guide.pdf",
+            "content_hash_sha256": "ea83d1e1e5e4ffcd799b41e0167c7d63347c3bdfa090e9fcd91b9e2ebea66bd1"
+          },
+          "span": null
+        }
+      ],
+      "note": "[ops][multimodal_diagram][medium] DOCUMENT 锚定：PDF 图 1 全链路高可用架构图"
+    },
+    {
+      "case_id": "ent-03-002",
+      "domain": "ops",
+      "category": "multimodal_diagram",
+      "difficulty": "medium",
+      "query": "P1 级线上故障应急处置泳道图一共画了哪六个阶段，第 2 阶段和第 5 阶段的核心动作是什么？",
+      "messages": null,
+      "expected_answer": "六阶段依次为：1. 监控触发（电话+短信+飞书强提醒）→ 2. 5分钟认领（拉起战情群指定 IC 总指挥）→ 3. 优先止损（降级/限流/5分钟内回滚）→ 4. 根因定位（trace_id 与慢 SQL 下钻）→ 5. 恢复验证（15分钟观察错误率归零）→ 6. 48小时复盘（输出无指责 COE 与 Action）。",
+      "expected_refusal": false,
+      "anchor_type": "DOCUMENT",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-02-incident-architecture-guide.pdf",
+            "content_hash_sha256": "ea83d1e1e5e4ffcd799b41e0167c7d63347c3bdfa090e9fcd91b9e2ebea66bd1"
+          },
+          "span": null
+        }
+      ],
+      "note": "[ops][multimodal_diagram][medium] DOCUMENT 锚定：PDF 图 2 P1 应急处置泳道图"
+    },
+    {
+      "case_id": "ent-03-003",
+      "domain": "ops",
+      "category": "multimodal_diagram",
+      "difficulty": "medium",
+      "query": "金丝雀发布与自动回滚决策流程图里，各个灰度比例的观察时长是多少，底部红色回滚框列出了哪四条红线？",
+      "messages": null,
+      "expected_answer": "灰度比例与观察期为：5%（>=10分钟）→ 25%（>=15分钟）→ 50%（>=15分钟）→ 全量 100%（旧版镜像保留>=7天）。底部回滚红线为：5xx > 0.1%、P99 > 400ms、CPU > 70% 持续 3 分钟、Old Gen > 85%，触发后 5 分钟内执行 yf-ctl rollback。",
+      "expected_refusal": false,
+      "anchor_type": "DOCUMENT",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-03-deployment-and-alerts.pdf",
+            "content_hash_sha256": "483001bee7000bc62e149bd2585f8bc37b7243e4f7b13b2d609e9fe3365cb239"
+          },
+          "span": null
+        }
+      ],
+      "note": "[ops][multimodal_diagram][medium] DOCUMENT 锚定：PDF 金丝雀灰度与自动回滚流程图"
+    },
+    {
+      "case_id": "ent-03-004",
+      "domain": "ops",
+      "category": "doc_overview",
+      "difficulty": "easy",
+      "query": "如果想系统了解 API 网关的错误码、签名防重放、熔断器和回滚 SOP，应该查阅哪份运维文档？",
+      "messages": null,
+      "expected_answer": "应查阅《云帆智联 API 网关运维与故障排障手册（V2.4）》（ops-01-api-gateway-runbook.md），涵盖核心错误码速查、HMAC-SHA256 签名防重放、多级令牌桶限流与熔断三态机以及四阶段灰度回滚 SOP。",
+      "expected_refusal": false,
+      "anchor_type": "DOCUMENT",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": null
+        }
+      ],
+      "note": "[ops][doc_overview][easy] DOCUMENT 锚定：运维手册综述定位"
+    },
+    {
+      "case_id": "ent-03-005",
+      "domain": "hr",
+      "category": "doc_overview",
+      "difficulty": "easy",
+      "query": "新员工想一次看全考勤打卡、所有法定与福利假期以及请假审批链，应该参考哪份制度文档？",
+      "messages": null,
+      "expected_answer": "应参考《云帆智联员工考勤与休假管理制度（2026 版）》（hr-01-leave-and-attendance.md），系统覆盖弹性工时、迟到补卡、年假/病假/婚产陪产育儿丧假、加班调休与审批权限矩阵。",
+      "expected_refusal": false,
+      "anchor_type": "DOCUMENT",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": null
+        }
+      ],
+      "note": "[hr][doc_overview][easy] DOCUMENT 锚定：考勤休假制度综述定位"
+    },
+    {
+      "case_id": "ent-03-006",
+      "domain": "cs",
+      "category": "doc_overview",
+      "difficulty": "easy",
+      "query": "哪份文档完整定义了 P1 到 P4 故障分级、L1-L3 支持升级机制和服务可用性补偿免责条款？",
+      "messages": null,
+      "expected_answer": "《云帆智联客户服务等级协议（SLA）与工单升级规范（V2.6）》（cs-02-sla-and-escalation.docx）完整定义了 P1-P4 故障分级、L1-L3 升级架构、月度可用性补偿阶梯、免责情形与隐私访问边界。",
+      "expected_refusal": false,
+      "anchor_type": "DOCUMENT",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-02-sla-and-escalation.docx",
+            "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+          },
+          "span": null
+        }
+      ],
+      "note": "[cs][doc_overview][easy] DOCUMENT 锚定：SLA 与升级规范综述定位"
+    },
+    {
+      "case_id": "ent-03-007",
+      "domain": "hr",
+      "category": "table_lookup",
+      "difficulty": "easy",
+      "query": "P5 到 P7 级员工去一线、新一线和其他城市出差，住宿上限和单次客户招待人均上限各是多少？",
+      "messages": null,
+      "expected_answer": "P5-P7 级员工一线城市住宿上限 650 元/晚、新一线 480 元/晚、其他城市 350 元/晚，客户招待须事前申请且人均不超过 200 元。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-03-expense-matrix.xlsx",
+            "content_hash_sha256": "5b6582c0fe665f27063f496144889a09b95d3cf676de5d87b28d7d62f55b5159"
+          },
+          "span": "P5至P7级员工一线城市住宿上限650元每晚，新一线480元每晚，其他城市350元每晚，客户招待须事前申请且人均不超过200元。"
+        }
+      ],
+      "note": "[hr][table_lookup][easy] Excel 行定位：P5-P7 差旅矩阵"
+    },
+    {
+      "case_id": "ent-03-008",
+      "domain": "hr",
+      "category": "table_lookup",
+      "difficulty": "easy",
+      "query": "P10 及以上总监级员工的住宿上限和商务招待人均标准是多少？",
+      "messages": null,
+      "expected_answer": "P10 及以上总监级员工一线城市住宿上限 1200 元/晚、新一线 900 元/晚、其他城市 650 元/晚，商务招待人均上限 500 元，交通可乘高铁商务座或飞机公务舱。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-03-expense-matrix.xlsx",
+            "content_hash_sha256": "5b6582c0fe665f27063f496144889a09b95d3cf676de5d87b28d7d62f55b5159"
+          },
+          "span": "P10及以上总监级员工一线城市住宿上限1200元每晚，新一线900元每晚，其他城市650元每晚，重要商务招待人均上限500元。"
+        }
+      ],
+      "note": "[hr][table_lookup][easy] Excel 行定位：P10+ 差旅矩阵"
+    },
+    {
+      "case_id": "ent-03-009",
+      "domain": "hr",
+      "category": "table_lookup",
+      "difficulty": "medium",
+      "query": "研发岗位和职能岗位的通讯补贴每月各发多少，需要贴话费发票吗？",
+      "messages": null,
+      "expected_answer": "通讯补贴按岗位序列分档发放：研发与销售岗位每月 200 元，其余职能岗位每月 100 元，随月度工资合并发放，无需提供话费发票。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-03-expense-matrix.xlsx",
+            "content_hash_sha256": "5b6582c0fe665f27063f496144889a09b95d3cf676de5d87b28d7d62f55b5159"
+          },
+          "span": "通讯补贴按岗位序列分档发放，研发与销售岗位每月200元，其余职能岗位每月100元，无需提供话费发票。"
+        }
+      ],
+      "note": "[hr][table_lookup][medium] Excel Sheet2：通讯补贴分档"
+    },
+    {
+      "case_id": "ent-03-010",
+      "domain": "hr",
+      "category": "table_lookup",
+      "difficulty": "medium",
+      "query": "公司内部推荐一名 P9 候选人入职转正能拿多少推荐奖金？HR 招聘专员能领吗？",
+      "messages": null,
+      "expected_answer": "推荐 P8 至 P9 岗位候选人入职并通过试用期，转正次月发薪日一次性发放 6000 元奖金（P10+ 为 12000 元，P5-P7 为 3000 元）；HR 部门招聘专员不参与内推奖金。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-03-expense-matrix.xlsx",
+            "content_hash_sha256": "5b6582c0fe665f27063f496144889a09b95d3cf676de5d87b28d7d62f55b5159"
+          },
+          "span": "内部推荐奖金按录用岗位职级核定，P8至P9岗位奖励6000元，P10及以上高端岗位奖励12000元，HR部门招聘专员不参与。"
+        }
+      ],
+      "note": "[hr][table_lookup][medium] Excel Sheet2：内推奖金分档与排除规则"
+    },
+    {
+      "case_id": "ent-03-011",
+      "domain": "hr",
+      "category": "table_lookup",
+      "difficulty": "medium",
+      "query": "员工考云架构师认证的报销年度上限是多少？如果没考过能报销报名费吗？另外人体工学补贴几年能领一次？",
+      "messages": null,
+      "expected_answer": "专业认证与学习报销年度上限 4000 元，须通过考试取得证书后凭发票与证书报销，未通过考试的报名费不予报销；居家办公人体工学补贴每 3 年可申请一次，最高 1500 元。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-03-expense-matrix.xlsx",
+            "content_hash_sha256": "5b6582c0fe665f27063f496144889a09b95d3cf676de5d87b28d7d62f55b5159"
+          },
+          "span": "学习认证年度上限4000元，涵盖云架构师、信息安全与项目管理等官方认证，未通过考试的报名费不予报销。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-03-expense-matrix.xlsx",
+            "content_hash_sha256": "5b6582c0fe665f27063f496144889a09b95d3cf676de5d87b28d7d62f55b5159"
+          },
+          "span": "人体工学补贴可用于采购升降桌、人体工学椅或护眼显示器支架，单人每3年额度上限1500元。"
+        }
+      ],
+      "note": "[hr][table_lookup][medium] Excel Sheet2 多行综合：认证报销 + 人体工学补贴"
+    },
+    {
+      "case_id": "ent-03-012",
+      "domain": "cs",
+      "category": "table_lookup",
+      "difficulty": "easy",
+      "query": "专业版（Pro）的月费、年付优惠价、席位数和 SSO 支持情况分别是怎样的？",
+      "messages": null,
+      "expected_answer": "专业版月费 1999 元，年付享 85 折折合 20390 元/年，包含 50 个成员席位、50 QPS 开放 API 配额、90 天审计日志留存，支持 OIDC 单点登录。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "专业版月费1999元，年付享85折优惠折合20390元每年，包含50席位、50QPS配额与90天审计日志留存，支持OIDC单点登录。"
+        }
+      ],
+      "note": "[cs][table_lookup][easy] Excel Sheet1：专业版 Pro 权益参数"
+    },
+    {
+      "case_id": "ent-03-013",
+      "domain": "cs",
+      "category": "table_lookup",
+      "difficulty": "medium",
+      "query": "免费版和企业版在成员席位、API QPS 配额和审计日志留存天数上有多大差距？",
+      "messages": null,
+      "expected_answer": "免费版支持最多 5 席位、5 QPS、7 天审计日志且无 SLA 补偿；企业版支持 300 席位、200 QPS、365 天审计日志、完整支持 SAML 2.0 与 LDAP 并享有 99.90% SLA 保障。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "免费版支持最多5名成员与5QPS开放接口调用，审计日志留存7天，仅提供社区自助支持且不包含SLA可用性补偿。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "企业版月费8800元，提供300席位、200QPS基准并发与365天审计日志，完整支持SAML2.0与LDAP目录同步并享有99.90%SLA保障。"
+        }
+      ],
+      "note": "[cs][table_lookup][medium] Excel Sheet1 双行对比：Free vs Enterprise"
+    },
+    {
+      "case_id": "ent-03-014",
+      "domain": "cs",
+      "category": "table_lookup",
+      "difficulty": "medium",
+      "query": "遇到 P2 核心功能严重降级故障时，企业版和尊享版的首次响应、升级和恢复目标分别是多久？",
+      "messages": null,
+      "expected_answer": "P2 故障下，企业版 1 小时首次响应、4 小时未解决升级 L2、8 小时目标恢复；尊享版 30 分钟首次响应、2 小时升级 L3、4 小时内给出修复或稳定规避方案。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "P2严重降级故障企业版1小时首次响应且4小时未解决升级L2，尊享版30分钟首次响应且4小时内给出修复或稳定规避方案。"
+        }
+      ],
+      "note": "[cs][table_lookup][medium] Excel Sheet2：SLA-P2 响应与恢复对照"
+    },
+    {
+      "case_id": "ent-03-015",
+      "domain": "cs",
+      "category": "table_lookup",
+      "difficulty": "easy",
+      "query": "P3 非核心功能异常工单，企业版和尊享版的工作日首次响应时限分别是多少小时？",
+      "messages": null,
+      "expected_answer": "P3 一般故障按工作日响应：企业版 8 小时内首次回复，尊享版 4 小时内首次回复并纳入下一迭代热修复排期（免费版/专业版为工作日 24 小时内）。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "P3一般故障按工作日响应，企业版8小时内首次回复，尊享版4小时内首次回复并纳入下一迭代热修复排期。"
+        }
+      ],
+      "note": "[cs][table_lookup][easy] Excel Sheet2：SLA-P3 工作日响应时限"
+    },
+    {
+      "case_id": "ent-03-016",
+      "domain": "cs",
+      "category": "table_lookup",
+      "difficulty": "medium",
+      "query": "如果我们团队需要支持 SAML 2.0 和 LDAP 目录同步，最低应该买哪个订阅版本？它的标准月费是多少？",
+      "messages": null,
+      "expected_answer": "最低须订阅企业版（Enterprise），因为免费版不支持 SSO、专业版仅支持 OIDC；企业版标准月费为 8800 元/月（年付 85 折 89760 元/年）。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "企业版月费8800元，提供300席位、200QPS基准并发与365天审计日志，完整支持SAML2.0与LDAP目录同步并享有99.90%SLA保障。"
+        }
+      ],
+      "note": "[cs][table_lookup][medium] Excel Sheet1 条件筛选推理：SSO 能力选型"
+    }
+  ]
+}
