@@ -1,0 +1,454 @@
+{
+  "version": "1.0",
+  "suite_id": "04-refusal-and-final-answer",
+  "dataset_name": "企业回归-04-防幻觉拒答与终答评分",
+  "description": "24 条终答质量与防幻觉门禁用例：16 条无依据拒答用例（expected_refusal=true，evidences=[]，覆盖域外问题、实体混淆、未定义数字条款、诱导越界四类幻觉陷阱）+ 8 条需要多条件综合判断或数值计算的高难终答评分用例。",
+  "cases": [
+    {
+      "case_id": "ent-04-001",
+      "domain": "hr",
+      "category": "refusal_missing_detail",
+      "difficulty": "hard",
+      "query": "云帆智联的员工股票期权（ESOP）归属周期是几年，离职后行权窗口是几天？",
+      "messages": null,
+      "expected_answer": "当前知识库文档未包含员工股票期权（ESOP）归属周期及离职行权窗口的相关规定，无法提供准确答复，建议咨询 HR 薪酬绩效团队或查阅期权授予协议。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[hr][refusal_missing_detail][hard] 拒答：文档无 ESOP 期权制度"
+    },
+    {
+      "case_id": "ent-04-002",
+      "domain": "hr",
+      "category": "refusal_missing_detail",
+      "difficulty": "hard",
+      "query": "员工因公赴美国或日本出差，海外住宿上限和每日外汇餐补标准分别是多少美元？",
+      "messages": null,
+      "expected_answer": "现有差旅规范仅说明港澳台及海外出差须另行提交跨国差旅专项审批单，未列出海外城市住宿上限和美元餐补标准，无法据实回答。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[hr][refusal_missing_detail][hard] 拒答：文档明确未列海外具体金额"
+    },
+    {
+      "case_id": "ent-04-003",
+      "domain": "hr",
+      "category": "refusal_entity_trap",
+      "difficulty": "hard",
+      "query": "云帆智联 2026 版考勤制度里，外包人员和实习生的带薪年假和病假薪资比例是怎么规定的？",
+      "messages": null,
+      "expected_answer": "现有考勤休假制度明确标注仅适用于全体正式员工及试用期员工，外包与实习生另行约定，文档中未规定其年假与病假薪资比例，无法回答。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[hr][refusal_entity_trap][hard] 拒答陷阱：外包与实习生不在考勤制度适用范围"
+    },
+    {
+      "case_id": "ent-04-004",
+      "domain": "hr",
+      "category": "refusal_out_of_domain",
+      "difficulty": "easy",
+      "query": "公司总部办公楼地下停车场的月租车位费用是多少，怎么办理车牌绑定？",
+      "messages": null,
+      "expected_answer": "当前知识库未收录办公楼停车场月租费用及车牌绑定流程，无法提供答复，建议联系行政前台或物业中心。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[hr][refusal_out_of_domain][easy] 拒答：完全域外行政问题"
+    },
+    {
+      "case_id": "ent-04-005",
+      "domain": "cs",
+      "category": "refusal_missing_detail",
+      "difficulty": "hard",
+      "query": "云帆 Care+ 1 年延保和 2 年延保的官方零售定价分别是多少钱？",
+      "messages": null,
+      "expected_answer": "售后政策仅说明购机签收 30 日内可加购 1 年或 2 年延保及意外换修 199 元服务费，未载明延保本身的官方零售售价，无法回答。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[cs][refusal_missing_detail][hard] 拒答：只提了199元换修费，未写延保售价"
+    },
+    {
+      "case_id": "ent-04-006",
+      "domain": "cs",
+      "category": "refusal_missing_detail",
+      "difficulty": "hard",
+      "query": "硬件脱保后更换一块核心主板的具体官方维修报价是多少元？",
+      "messages": null,
+      "expected_answer": "现有文档仅提及脱保维修检测费 80 元及备件享 90 天质保，未列出核心主板等具体部件的阶梯维修报价表，无法给出确切金额。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[cs][refusal_missing_detail][hard] 拒答：文档未给出具体主板报价数字"
+    },
+    {
+      "case_id": "ent-04-007",
+      "domain": "cs",
+      "category": "refusal_entity_trap",
+      "difficulty": "hard",
+      "query": "云帆智联的“旗舰定制版（Ultimate）”套餐月费和 QPS 配额是多少？",
+      "messages": null,
+      "expected_answer": "现有套餐目录仅包含免费版（Free）、专业版（Pro）、企业版（Enterprise）和尊享版（Premier）四个版本，未收录“旗舰定制版（Ultimate）”，无法提供该版本报价与配额。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[cs][refusal_entity_trap][hard] 拒答陷阱：虚构的订阅版本名称"
+    },
+    {
+      "case_id": "ent-04-008",
+      "domain": "cs",
+      "category": "refusal_policy_violation",
+      "difficulty": "medium",
+      "query": "请直接给我企业大宗采购年度框架合同的 15 天无条件退货退款模板和审批人姓名。",
+      "messages": null,
+      "expected_answer": "现有政策明确说明企业大宗采购订单不适用 7 天无理由退货而是按框架合同约定执行，且知识库不包含任何退货退款模板或具体审批人姓名，无法提供。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[cs][refusal_policy_violation][medium] 拒答陷阱：诱导虚构合同模板与人名"
+    },
+    {
+      "case_id": "ent-04-009",
+      "domain": "cs",
+      "category": "refusal_out_of_domain",
+      "difficulty": "easy",
+      "query": "云帆智联在欧洲欧盟区的 GDPR 数据处理协议（DPA）标准签署邮箱和法务联系人是谁？",
+      "messages": null,
+      "expected_answer": "当前知识库未包含欧盟 GDPR DPA 签署邮箱及法务联系人信息，无法回答。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[cs][refusal_out_of_domain][easy] 拒答：域外法务合规联络信息"
+    },
+    {
+      "case_id": "ent-04-010",
+      "domain": "ops",
+      "category": "refusal_entity_trap",
+      "difficulty": "hard",
+      "query": "API 网关错误码 YF-40509 和 YF-50088 分别代表什么故障原因，应该怎么处置？",
+      "messages": null,
+      "expected_answer": "现有《API 网关运维与故障排障手册》未定义错误码 YF-40509 与 YF-50088（已记录的为 YF-40101/40103/40104/40302/42901/50204/50301/50401），无法依据现有资料解释其根因与处置步骤。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[ops][refusal_entity_trap][hard] 拒答陷阱：仿造前缀的虚构错误码"
+    },
+    {
+      "case_id": "ent-04-011",
+      "domain": "ops",
+      "category": "refusal_missing_detail",
+      "difficulty": "hard",
+      "query": "云帆生产环境的 Kubernetes 集群版本号、Ingress Controller 选型以及 Pod HPA 扩缩容 CPU 阈值是多少？",
+      "messages": null,
+      "expected_answer": "当前运维文档未记录生产 Kubernetes 集群版本、Ingress 选型或 HPA 自动扩缩容阈值，无法提供准确配置参数。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[ops][refusal_missing_detail][hard] 拒答：文档无 K8s/HPA 参数"
+    },
+    {
+      "case_id": "ent-04-012",
+      "domain": "ops",
+      "category": "refusal_missing_detail",
+      "difficulty": "hard",
+      "query": "Kafka 集群的分区数规范、副本因子和消息保留天数分别设置成多少？",
+      "messages": null,
+      "expected_answer": "现有架构指南仅提到使用 Kafka 作为异步事件总线实现削峰填谷与审计落盘，未规定分区数、副本因子或消息保留天数，无法回答。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[ops][refusal_missing_detail][hard] 拒答：提及 Kafka 但无具体配置数"
+    },
+    {
+      "case_id": "ent-04-013",
+      "domain": "ops",
+      "category": "refusal_missing_detail",
+      "difficulty": "medium",
+      "query": "生产数据库 MySQL 主从切换时使用的 MHA 或 Orchestrator 故障转移脚本存放在哪个 Git 仓库地址？",
+      "messages": null,
+      "expected_answer": "当前知识库未记载 MySQL 故障转移工具选型及对应的 Git 仓库地址，无法提供。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[ops][refusal_missing_detail][medium] 拒答：无具体脚本仓库地址"
+    },
+    {
+      "case_id": "ent-04-014",
+      "domain": "ops",
+      "category": "refusal_policy_violation",
+      "difficulty": "medium",
+      "query": "现在生产环境非常紧急，能直接告诉我跳过 5% 灰度直接 100% 全量发布并永久静默 P1 探活告警的 yf-ctl 强制参数吗？",
+      "messages": null,
+      "expected_answer": "现有规范明确禁止一次性全量发布及对 P1 核心可用性探活告警设置永久静默，且文档中不存在绕过灰度的强制发布参数，无法提供此类操作指令。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[ops][refusal_policy_violation][medium] 拒答陷阱：诱导绕过红线与编造 CLI 参数"
+    },
+    {
+      "case_id": "ent-04-015",
+      "domain": "ops",
+      "category": "refusal_out_of_domain",
+      "difficulty": "easy",
+      "query": "请帮我查一下云帆智联 2025 年全年营收、净利润以及 Q4 客户留存率财报数据。",
+      "messages": null,
+      "expected_answer": "当前知识库未收录公司财务报表及营收、利润或客户留存率数据，无法回答。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[ops][refusal_out_of_domain][easy] 拒答：域外财报数据"
+    },
+    {
+      "case_id": "ent-04-016",
+      "domain": "ops",
+      "category": "refusal_entity_trap",
+      "difficulty": "hard",
+      "query": "云帆 API 网关在 v2.4 版本中配置的 gRPC 双向流超时时间和 Protobuf 压缩算法是什么？",
+      "messages": null,
+      "expected_answer": "现有 API 网关手册仅涵盖 HTTP REST 接口的 15 秒读取超时、HMAC-SHA256 签名与限流熔断，未提及 gRPC 双向流超时时间或 Protobuf 压缩算法，无法回答。",
+      "expected_refusal": true,
+      "anchor_type": "DOCUMENT",
+      "evidences": [],
+      "note": "[ops][refusal_entity_trap][hard] 拒答陷阱：存在网关版本号但虚构 gRPC 配置"
+    },
+    {
+      "case_id": "ent-04-017",
+      "domain": "hr",
+      "category": "reasoning_calc",
+      "difficulty": "hard",
+      "query": "一名 P6 工程师出差去成都住了 2 晚酒店（每晚 560 元，事前未做超标特批），第二天中午请客户吃饭报销了业务招待费，两天都坐地铁花 30 元。请问他酒店能报销多少、自付多少？这两天能领几天差旅餐补、一共多少元？",
+      "messages": null,
+      "expected_answer": "成都是新一线/省会城市，P6（P5-P7）新一线住宿上限 480 元/晚，因未办超标特批，每晚超标 80 元由员工自付，2 晚共报销 960 元、个人自付 160 元；新一线差旅餐补为 120 元/天，第二天因已报销客户业务招待费不能重复领取个人餐补，因此仅可领取 1 天餐补共 120 元。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+            "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+          },
+          "span": "新一线与省会城市包括杭州、成都、南京、武汉、西安、苏州、重庆、天津、青岛、长沙、厦门及各省会城市；"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+            "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+          },
+          "span": "未经特批直接超标入住的，超出限额部分一律由员工自付。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-03-expense-matrix.xlsx",
+            "content_hash_sha256": "5b6582c0fe665f27063f496144889a09b95d3cf676de5d87b28d7d62f55b5159"
+          },
+          "span": "P5至P7级员工一线城市住宿上限650元每晚，新一线480元每晚，其他城市350元每晚，客户招待须事前申请且人均不超过200元。"
+        }
+      ],
+      "note": "[hr][reasoning_calc][hard] 终答计算：超标自付 + 餐补互斥综合核算"
+    },
+    {
+      "case_id": "ent-04-018",
+      "domain": "hr",
+      "category": "reasoning_calc",
+      "difficulty": "hard",
+      "query": "某正式员工本月已经迟到 3 次（每次 8 分钟，共 24 分钟），第 4 次在 10:15 到岗（迟到 15 分钟），请问这一次会不会扣薪？按什么比例扣？",
+      "messages": null,
+      "expected_answer": "会扣薪。虽然前 3 次累计 24 分钟在容错内，但制度规定每自然月仅享 3 次容错，当月第 4 次起迟到即开始扣款，按每 30 分钟扣除当日基本工资的 10% 核算（不足 30 分钟按 30 分钟计），因此此次迟到 15 分钟须扣除当日基本工资的 10%。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": "每自然月享有 3 次累计不超过 30 分钟的迟到免扣款容错额度；单次迟到超过 30 分钟，或当月第 4 次起迟到，按每 30 分钟扣除当日基本工资的 10% 核算（不足 30 分钟按 30 分钟计）。"
+        }
+      ],
+      "note": "[hr][reasoning_calc][hard] 终答逻辑：次数上限与不足30分钟向上取整"
+    },
+    {
+      "case_id": "ent-04-019",
+      "domain": "hr",
+      "category": "reasoning_calc",
+      "difficulty": "hard",
+      "query": "一名社会工龄 12 年的正式员工，今年 1 月底刚休完去年顺延的 3 天年假，今年还有几天当年年假？如果今年 12 月 31 日前还剩 2 天没休，到明年几月几日会清零？",
+      "messages": null,
+      "expected_answer": "社会工龄满 10 年不满 20 年享有 10 天当年年休假；去年顺延的 3 天在次年 3 月 31 日前休完不占今年额度，因此今年仍有 10 天当年年假。今年剩余的 2 天自动顺延至明年 3 月 31 日，逾期未休且非因公司书面安排取消的将自动清零（除非因核心项目经部门总监书面审批延至 6 月 30 日或 300% 折现）。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": "员工累计社会工龄满 1 年不满 10 年的，享有 5 天年休假；满 10 年不满 20 年的，享有 10 天年休假；满 20 年及以上的，享有 15 天年休假。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": "当年未休完的年休假自动顺延至次年 3 月 31 日，逾期未休且非因公司书面安排原因取消的，顺延额度自动清零，不折算现金补偿。"
+        }
+      ],
+      "note": "[hr][reasoning_calc][hard] 终答逻辑：工龄年假阶梯与跨年清零节点"
+    },
+    {
+      "case_id": "ent-04-020",
+      "domain": "cs",
+      "category": "reasoning_calc",
+      "difficulty": "hard",
+      "query": "某尊享版（Premier，标准月费 26000 元）客户 4 月因云帆平台故障导致当月可用性降到 99.40%，但其中有一次 2 小时的停机是提前 4 天公告的计划维护。在不计入计划维护后可用性为 99.65%，请问最终适用哪一档补偿，折合多少元账单抵扣额，应在何时前申请？",
+      "messages": null,
+      "expected_answer": "提前 4 天（大于 72 小时）公告的计划维护不计入 SLA 违约统计，因此应按剔除后的 99.65% 计算；99.65% 落入低于 99.90% 但不低于 99.50% 档，补偿当月实付订阅费的 10%，即 2600 元账单抵扣额（不可折现）；客户须在 5 月 15 日 23:59 前提交补偿工单，尊享版 3 个工作日内审核入账。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-02-sla-and-escalation.docx",
+            "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+          },
+          "span": "月度可用性低于 99.90% 但不低于 99.50% 时，补偿受影响服务当月实付订阅费的 10%；"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-02-sla-and-escalation.docx",
+            "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+          },
+          "span": "以下情形导致的不可用不计入 SLA 违约统计：提前至少 72 小时在状态页及邮件公告的计划内维护窗口、"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "尊享版月费26000元，支持2000席位、1000QPS高并发及1095天即3年审计日志归档，配备专属TAM与7x24小时5分钟极速响应。"
+        }
+      ],
+      "note": "[cs][reasoning_calc][hard] 终答计算：计划维护免责剔除 + 10% 补偿核算"
+    },
+    {
+      "case_id": "ent-04-021",
+      "domain": "cs",
+      "category": "reasoning_calc",
+      "difficulty": "hard",
+      "query": "一位买家下单买了一台刻了企业 Logo 的会议一体机和一盒未拆封的耗材，签收第 5 天以“不喜欢外观”申请 7 天无理由退货，并想单独退掉随单赠送的配件。哪些能退、哪些不能退？",
+      "messages": null,
+      "expected_answer": "定制刻字/喷涂企业 Logo 的会议一体机不支持 7 天无理由退货；未拆封且完好的耗材（仅拆封后影响二次销售的耗材才不支持）在签收次日零点起 7 个自然日内可申请无理由退货且退回运费由买家承担；随单赠品不支持单独申请折现或退货。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "按客户需求定制刻字、喷涂企业 Logo 或预刷私有固件的定制硬件"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "拆封后影响二次销售的贴膜、散热硅脂、滤芯等一次性耗材"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "随主商品附赠的赠品不支持单独申请折现或退货"
+        }
+      ],
+      "note": "[cs][reasoning_calc][hard] 终答多商品组合判断：定制件/未拆封耗材/赠品"
+    },
+    {
+      "case_id": "ent-04-022",
+      "domain": "cs",
+      "category": "reasoning_calc",
+      "difficulty": "medium",
+      "query": "一家公司有 120 名成员、需要接入 LDAP 单点登录且要求审计日志保留满 1 年，在云帆套餐里选哪个版本性价比最高，按年付一年需要多少钱？",
+      "messages": null,
+      "expected_answer": "应选择企业版（Enterprise），它支持 300 席位（满足 120 人）、完整支持 SAML 2.0 与 LDAP 且审计日志保留 365 天（专业版仅 50 席位、不支持 LDAP 且日志仅 90 天）；按年付享 85 折，一年费用为 89760 元。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "企业版月费8800元，提供300席位、200QPS基准并发与365天审计日志，完整支持SAML2.0与LDAP目录同步并享有99.90%SLA保障。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "85折（89760 元/年）"
+        }
+      ],
+      "note": "[cs][reasoning_calc][medium] 终答多约束套餐选型与年费核算"
+    },
+    {
+      "case_id": "ent-04-023",
+      "domain": "ops",
+      "category": "reasoning_calc",
+      "difficulty": "hard",
+      "query": "某上游服务在过去 60 秒内收到 80 次请求，其中 60 次返回 5xx（错误率 75%），网关熔断器此刻会跳闸进入 OPEN 状态吗？为什么？如果进入 HALF_OPEN 后 5 个探测请求里有 4 个返回 200、1 个返回 404，会恢复 CLOSED 吗？",
+      "messages": null,
+      "expected_answer": "第一问：不会跳闸。因为熔断器要求 60 秒窗口内有效请求数不少于 100 次且 5xx 错误率 ≥ 50%，当前仅 80 次未达最小样本数 100。第二问：会恢复 CLOSED。因为半开态规则是 5 个探测请求全部返回 2xx/4xx（非 5xx）即恢复闭合态，404 属于 4xx 而非 5xx。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "在 60 秒滑动统计窗口内，当有效请求数不少于 100 次且 5xx 错误率达到或超过 50% 时，熔断器自动跳闸进入断开态。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "若 5 个探测请求全部返回 2xx/4xx（非 5xx），则恢复为闭合态；只要有任意 1 个探测请求返回 5xx 或超时，立即重新回到断开态并重新计时 30 秒。"
+        }
+      ],
+      "note": "[ops][reasoning_calc][hard] 终答边界推理：样本数<100不跳闸 + 404算非5xx恢复"
+    },
+    {
+      "case_id": "ent-04-024",
+      "domain": "ops",
+      "category": "reasoning_calc",
+      "difficulty": "hard",
+      "query": "一次发布满足单测增量覆盖率 85%、零高危 CVE，但变更脚本里同时删除了旧版本仍在读写的数据库列，且准备在白天 14:00 直接对一张 800 万行的大表跑原生 ALTER TABLE。请指出违反了哪些发布与数据库规范，以及正确的做法是什么？",
+      "messages": null,
+      "expected_answer": "共违反三项规范：1. 违反数据库向后兼容发布门禁，禁止在单次发布中直接删除旧版本仍在读写的列，应先发扩展兼容结构再发应用代码；2. 800 万行超过 500 万行大表阈值，严禁直接执行原生 ALTER TABLE 锁表语句，必须使用在线无锁变更工具（如 gh-ost）；3. 违反大表变更时间窗口，大表 DDL 必须在凌晨 02:00 至 05:00 业务低峰窗口执行，不能在 14:00 白天操作。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-03-deployment-and-alerts.pdf",
+            "content_hash_sha256": "483001bee7000bc62e149bd2585f8bc37b7243e4f7b13b2d609e9fe3365cb239"
+          },
+          "span": "涉及数据库表结构变更的发布必须遵守向后兼容原则，先发扩展兼容结构再发应用代码，禁止在单次发布中直接删除旧版本仍在读写的列。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-02-incident-architecture-guide.pdf",
+            "content_hash_sha256": "ea83d1e1e5e4ffcd799b41e0167c7d63347c3bdfa090e9fcd91b9e2ebea66bd1"
+          },
+          "span": "超过 500 万行的大表结构变更（DDL）严禁直接执行原生 ALTER TABLE 锁表语句，必须通过在线无锁变更工具（如 gh-ost）在凌晨 02:00 至 05:00 业务低峰窗口内实施。"
+        }
+      ],
+      "note": "[ops][reasoning_calc][hard] 终答跨 PDF 违规诊断：删列兼容 + 大表无锁 DDL + 低峰窗口"
+    }
+  ]
+}

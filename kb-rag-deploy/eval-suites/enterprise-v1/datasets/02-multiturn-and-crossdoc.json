@@ -1,0 +1,661 @@
+{
+  "version": "1.0",
+  "suite_id": "02-multiturn-and-crossdoc",
+  "dataset_name": "企业回归-02-多轮对话与跨文档综合",
+  "description": "24 条进阶检索用例：14 条多轮对话改写用例（含指代消解、省略追问与条件累加，落入 multi_turn 指标组）+ 10 条跨文档/多证据综合用例（每条含 2-3 条跨文档证据，检验 Recall@K 全证据召回）。",
+  "cases": [
+    {
+      "case_id": "ent-02-001",
+      "domain": "hr",
+      "category": "multi_turn",
+      "difficulty": "medium",
+      "query": "那这种假需要一次性休完吗，包含周末吗？",
+      "messages": [
+        { "role": "user", "content": "我下个月准备领证，公司给几天婚假？" },
+        { "role": "assistant", "content": "符合法定结婚年龄的正式员工享有 10 天带薪婚假。" }
+      ],
+      "expected_answer": "婚假须在结婚证登记之日起 1 年内一次性休完，不可拆分，且包含休息日与法定节假日合并计算。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": "符合法定结婚年龄的正式员工享有 10 天带薪婚假，须在结婚证登记之日起 1 年内一次性休完，不可拆分，含休息日与法定节假日合并计算。"
+        }
+      ],
+      "note": "[hr][multi_turn][medium] 指代消解：这种假 -> 婚假"
+    },
+    {
+      "case_id": "ent-02-002",
+      "domain": "hr",
+      "category": "multi_turn",
+      "difficulty": "medium",
+      "query": "如果是周末加的，转成的调休多久会过期？",
+      "messages": [
+        { "role": "user", "content": "平时加班怎么折算调休？" },
+        { "role": "assistant", "content": "工作日下班满 2 小时起计入有效加班，优先按 1:1 折算调休。" }
+      ],
+      "expected_answer": "休息日加班优先按 1:1 折算调休假，调休假自加班审批通过之日起有效期为 6 个月，逾期自动失效。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": "休息日加班**：优先按 1:1 折算调休假，调休假自加班审批通过之日起有效期为 6 个月，逾期自动失效；"
+        }
+      ],
+      "note": "[hr][multi_turn][medium] 省略追问：周末加班调休有效期"
+    },
+    {
+      "case_id": "ent-02-003",
+      "domain": "hr",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "query": "那如果连续请 8 天呢，要走哪些人审批、交什么材料？",
+      "messages": [
+        { "role": "user", "content": "我打算请 5 天年假，需要谁审批？" },
+        { "role": "assistant", "content": "连续 4 至 7 天假期须由直属主管和部门总监审批，并同步指定工作交接人。" }
+      ],
+      "expected_answer": "连续超过 7 天（不含法定产假）须依次经过直属主管、部门总监、HRBP 复核及分管 VP 审批，并须提交书面交接清单。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": "| 连续超过 7 天（不含法定产假） | 直属主管 → 部门总监 → HRBP 复核 → 分管 VP 审批 | 须提交书面交接清单 |"
+        }
+      ],
+      "note": "[hr][multi_turn][hard] 条件升级追问：>7天审批链与材料"
+    },
+    {
+      "case_id": "ent-02-004",
+      "domain": "hr",
+      "category": "multi_turn",
+      "difficulty": "medium",
+      "query": "如果当天已经请客户吃饭并报销招待费了，这笔钱还能同时领吗？",
+      "messages": [
+        { "role": "user", "content": "去上海出差每天的餐补标准是多少？" },
+        { "role": "assistant", "content": "上海属于一线城市，差旅餐补标准为每日 150 元，随报销款打入工资卡。" }
+      ],
+      "expected_answer": "不能重复领取。若当日已报销客户业务招待餐费或参加公司统一供餐的外部会议，当日不再重复领取个人差旅餐补。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+            "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+          },
+          "span": "若当日已报销客户业务招待餐费或参加公司统一提供餐饮的外部会议，则当日不再重复领取个人差旅餐补。"
+        }
+      ],
+      "note": "[hr][multi_turn][medium] 指代消解：这笔钱 -> 差旅餐补互斥规则"
+    },
+    {
+      "case_id": "ent-02-005",
+      "domain": "hr",
+      "category": "multi_turn",
+      "difficulty": "medium",
+      "query": "那如果是因为我个人起晚误机产生的退改签费，也能按这条报吗？",
+      "messages": [
+        { "role": "user", "content": "客户临时改期导致机票改签了，手续费可以报销吗？" },
+        { "role": "assistant", "content": "因公司业务变动、客户改期或不可抗力产生的退改签手续费，凭取消通知与退票费发票可以据实报销。" }
+      ],
+      "expected_answer": "不能。因员工个人原因误机或私自变更行程产生的额外退改签费用由个人承担。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+            "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+          },
+          "span": "因员工个人原因误机或私自变更行程产生的额外退改签费用由个人承担。"
+        }
+      ],
+      "note": "[hr][multi_turn][medium] 反向例外追问：个人误机退改签"
+    },
+    {
+      "case_id": "ent-02-006",
+      "domain": "cs",
+      "category": "multi_turn",
+      "difficulty": "medium",
+      "query": "如果客户当初是用信用卡付的，要等多久才能到账？",
+      "messages": [
+        { "role": "user", "content": "退货质检入库后多久打款？" },
+        { "role": "assistant", "content": "仓库签收质检入库后会在 2 个工作日内触发原路退回。" }
+      ],
+      "expected_answer": "信用卡支付受发卡行清算周期影响，退款触发后需 5 至 7 个工作日到账。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "信用卡支付**：受发卡行清算周期影响，退款触发后 5 至 7 个工作日到账；"
+        }
+      ],
+      "note": "[cs][multi_turn][medium] 追问特定渠道：信用卡退款周期"
+    },
+    {
+      "case_id": "ent-02-007",
+      "domain": "cs",
+      "category": "multi_turn",
+      "difficulty": "medium",
+      "query": "买完机器多久以内可以加购那个延保，意外摔坏怎么收费？",
+      "messages": [
+        { "role": "user", "content": "你们的硬件主机质保多久？" },
+        { "role": "assistant", "content": "主机与核心主板提供 24 个月免费保修，电池和适配器提供 12 个月免费保修，也可以选配云帆 Care+ 延保服务。" }
+      ],
+      "expected_answer": "须在购机签收后 30 个自然日内加购 1 年或 2 年云帆 Care+ 延保；延保期内额外赠送每年 1 次意外损坏低额换修权益，每次仅收 199 元服务费。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "客户可在购机签收后 30 个自然日内加购 1 年或 2 年官方延保，延保期内额外赠送每年 1 次意外损坏低额换修权益（每次仅收 199 元服务费）。"
+        }
+      ],
+      "note": "[cs][multi_turn][medium] 指代消解：那个延保 -> 云帆 Care+"
+    },
+    {
+      "case_id": "ent-02-008",
+      "domain": "cs",
+      "category": "multi_turn",
+      "difficulty": "medium",
+      "query": "那如果掉到了 98.8% 呢，最多能赔多少？",
+      "messages": [
+        { "role": "user", "content": "企业版月度可用性低于 99.90% 有什么补偿？" },
+        { "role": "assistant", "content": "月度可用性低于 99.90% 但不低于 99.50% 时，补偿当月实付订阅费的 10%。" }
+      ],
+      "expected_answer": "月度可用性低于 99.00% 时补偿受影响服务当月实付订阅费的 50%，且单月累计补偿上限不超过当月实付月费的 50%。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-02-sla-and-escalation.docx",
+            "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+          },
+          "span": "月度可用性低于 99.00% 时，补偿当月实付订阅费的 50%。单月累计补偿上限不超过该服务当月实付月费的 50%。"
+        }
+      ],
+      "note": "[cs][multi_turn][medium] 数值阶梯追问：98.8% 落入 <99.00% 档"
+    },
+    {
+      "case_id": "ent-02-009",
+      "domain": "cs",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "query": "那要是反过来想降级呢，当月剩下的差价会退吗？",
+      "messages": [
+        { "role": "user", "content": "我们目前是专业版，如果升级到企业版什么时候生效？" },
+        { "role": "assistant", "content": "套餐升级立即生效，并按当期剩余天数折算补差价。" }
+      ],
+      "expected_answer": "套餐降级在当前已付费计费周期结束后次日生效（尊享版降级还须提前 15 天通知专属客户经理），且不退还当期已付差额。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "云帆订阅套餐升级立即生效并按当期剩余天数折算补差价，套餐降级在当前已付费周期结束后次日生效，不退还当期已付差额。"
+        }
+      ],
+      "note": "[cs][multi_turn][hard] 反向追问：套餐降级生效与差额不退（xlsx）"
+    },
+    {
+      "case_id": "ent-02-010",
+      "domain": "cs",
+      "category": "multi_turn",
+      "difficulty": "medium",
+      "query": "那最高档的尊享版呢，日志存几年、支持多少 QPS？",
+      "messages": [
+        { "role": "user", "content": "企业版的审计日志留存多久，API 配额是多少？" },
+        { "role": "assistant", "content": "企业版审计日志留存 365 天，开放 API 基准配额为 200 QPS。" }
+      ],
+      "expected_answer": "尊享版（Premier）审计日志留存 1095 天（即 3 年），开放 API 配额为 1000 QPS，支持 2000 席位。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "尊享版月费26000元，支持2000席位、1000QPS高并发及1095天即3年审计日志归档，配备专属TAM与7x24小时5分钟极速响应。"
+        }
+      ],
+      "note": "[cs][multi_turn][medium] 多轮对照追问：尊享版日志与 QPS（xlsx）"
+    },
+    {
+      "case_id": "ent-02-011",
+      "domain": "ops",
+      "category": "multi_turn",
+      "difficulty": "medium",
+      "query": "那如果某个租户基准配额是 100 QPS，突发瞬间最多能放过多少请求？超了会排队吗？",
+      "messages": [
+        { "role": "user", "content": "API 网关的限流算法用的是什么？" },
+        { "role": "assistant", "content": "采用“全局保护 + 租户套餐配额 + 单接口权重”三级令牌桶限流。" }
+      ],
+      "expected_answer": "令牌桶突发容量系数默认为 1.5 倍，基准 100 QPS 的租户允许瞬时突发至 150 个请求；超出容量的请求立即快速失败返回 YF-42901，不排队等待。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "令牌桶突发容量系数默认为 1.5 倍（即基准 100 QPS 的租户允许瞬时突发至 150 个请求），超出令牌桶容量的请求立即快速失败返回 `YF-42901`，不排队等待以防拖垮工作线程。"
+        }
+      ],
+      "note": "[ops][multi_turn][medium] 令牌桶突发系数与快速失败追问"
+    },
+    {
+      "case_id": "ent-02-012",
+      "domain": "ops",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "query": "触发这些红线后要在多久内回滚，用哪条命令？",
+      "messages": [
+        { "role": "user", "content": "生产灰度发布要分哪几个阶段？" },
+        { "role": "assistant", "content": "分为 5%、25%、50%、100% 四个阶段，每个阶段须完成规定观察期。" },
+        { "role": "user", "content": "观察期要盯哪些红线指标？" },
+        { "role": "assistant", "content": "5xx 错误率超 0.1%、P99 延迟超 400ms 或劣化超 30%、CPU 持续 3 分钟超 70% 或 Old Gen 超 85%。" }
+      ],
+      "expected_answer": "触发任意红线须在 5 分钟内执行回滚，标准回滚命令为 yf-ctl rollback --service <service-name> --release <last-stable-version> --reason \"<incident-id>\"。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "灰度期间任一指标触发以下红线，值班工程师须在 5 分钟内执行回滚，严禁在生产环境边修边观察："
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "标准回滚命令为：`yf-ctl rollback --service <service-name> --release <last-stable-version> --reason \"<incident-id>\"`。"
+        }
+      ],
+      "note": "[ops][multi_turn][hard] 三轮对话指代消解：这些红线 -> 5分钟回滚命令"
+    },
+    {
+      "case_id": "ent-02-013",
+      "domain": "ops",
+      "category": "multi_turn",
+      "difficulty": "medium",
+      "query": "那慢 SQL 超过多少毫秒会告警，应用单条 SQL 超时上限又是多少？",
+      "messages": [
+        { "role": "user", "content": "HikariCP 连接池最大连接数怎么估算？" },
+        { "role": "assistant", "content": "建议按数据库宿主机 CPU 核数乘以 2 加 1 估算，并结合微服务实例总数收敛。" }
+      ],
+      "expected_answer": "数据库代理层将执行耗时超过 500 毫秒的语句标记为慢 SQL 并自动推送告警；应用层单条 SQL 执行超时硬上限为 3000 毫秒。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-02-incident-architecture-guide.pdf",
+            "content_hash_sha256": "ea83d1e1e5e4ffcd799b41e0167c7d63347c3bdfa090e9fcd91b9e2ebea66bd1"
+          },
+          "span": "应用层单条 SQL 执行超时硬上限设置为 3000 毫秒；数据库代理层将执行耗时超过 500 毫秒的语句标记为慢 SQL 并自动推送告警至对应研发群。"
+        }
+      ],
+      "note": "[ops][multi_turn][medium] PDF 上下文追问：慢 SQL 与超时阈值"
+    },
+    {
+      "case_id": "ent-02-014",
+      "domain": "ops",
+      "category": "multi_turn",
+      "difficulty": "medium",
+      "query": "那 P1 级别的如果 5 分钟没人认领会怎样？",
+      "messages": [
+        { "role": "user", "content": "监控告警 P2 和 P3 分别怎么通知？" },
+        { "role": "assistant", "content": "P2 触发飞书值班群与短信通知，要求 30 分钟内响应；P3 仅在飞书告警汇总频道每日定时汇总推送。" }
+      ],
+      "expected_answer": "P1 级告警触发电话语音、短信与飞书群三重强提醒，若 5 分钟内未被认领则自动电话升级呼叫值班主管。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-03-deployment-and-alerts.pdf",
+            "content_hash_sha256": "483001bee7000bc62e149bd2585f8bc37b7243e4f7b13b2d609e9fe3365cb239"
+          },
+          "span": "P1 级告警触发电话语音、短信与飞书群三重强提醒，若 5 分钟内未被认领则自动电话升级呼叫值班主管；"
+        }
+      ],
+      "note": "[ops][multi_turn][medium] PDF 追问：P1 告警升级呼叫机制"
+    },
+    {
+      "case_id": "ent-02-015",
+      "domain": "hr",
+      "category": "cross_doc",
+      "difficulty": "hard",
+      "query": "一名 P8 级工程师去北京出差，他的住宿上限、城际交通席别以及每日餐补分别是多少？",
+      "messages": null,
+      "expected_answer": "北京属一线城市：P8 级员工住宿上限 850 元/晚，城际交通可乘高铁一等座或飞机经济舱（单程飞行超 4 小时可申请超经），每日差旅餐补 150 元。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+            "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+          },
+          "span": "一线城市包括北京、上海、广州、深圳四座城市；"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+            "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+          },
+          "span": "出差期间按自然日发放差旅餐补：一线城市每日 150 元，新一线与省会城市每日 120 元，其他城市每日 100 元，"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-03-expense-matrix.xlsx",
+            "content_hash_sha256": "5b6582c0fe665f27063f496144889a09b95d3cf676de5d87b28d7d62f55b5159"
+          },
+          "span": "P8至P9级员工一线城市住宿上限850元每晚，新一线620元每晚，其他城市450元每晚，单程飞行超4小时可申请超级经济舱。"
+        }
+      ],
+      "note": "[hr][cross_doc][hard] 跨 docx + xlsx：城市分级 + 餐补 + 职级住宿上限"
+    },
+    {
+      "case_id": "ent-02-016",
+      "domain": "hr",
+      "category": "cross_doc",
+      "difficulty": "hard",
+      "query": "员工去杭州紧急排查客户故障当天临时出发，并发生了一笔 2500 元的住宿和招待费用，在审批和报销凭证上分别要补办哪些手续？",
+      "messages": null,
+      "expected_answer": "紧急当日出发须在出发前获直属主管即时通讯书面确认，并在抵达后 24 小时内补提 OA 出差单；报销单笔超 2000 元除合规发票（抬头云帆智联科技有限公司、税号 91310115MA9X8K2L00）外，还须上传事前审批单截图和银行/第三方支付水单；此外因线上 P1/P2 紧急加班的，可在故障恢复后 48 小时内补提加班审批并关联故障单号。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+            "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+          },
+          "span": "因紧急客户故障需要当日临时出发的，须在出发前获得直属主管即时通讯书面确认，并在抵达后 24 小时内补提 OA 出差单。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+            "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+          },
+          "span": "单笔报销金额超过 2000 元人民币的费用，除合规发票外，还须同时上传事前审批单截图及银行或第三方支付水单凭证。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-01-leave-and-attendance.md",
+            "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+          },
+          "span": "因线上 P1/P2 故障响应导致的紧急加班，允许在故障恢复后 48 小时内补提审批并关联故障单号。"
+        }
+      ],
+      "note": "[hr][cross_doc][hard] 跨 md + docx：紧急出差补单 + 大额水单 + 紧急加班补提"
+    },
+    {
+      "case_id": "ent-02-017",
+      "domain": "hr",
+      "category": "cross_doc",
+      "difficulty": "medium",
+      "query": "实习生出差去深圳，住宿限额是多少？他能不能申请酒店超标特批或者客户招待费？",
+      "messages": null,
+      "expected_answer": "深圳属一线城市，实习生一线住宿上限固定为 450 元/晚，不支持超标特批，且不享有客户业务招待额度，出差须由项目负责人代为提交预算单。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+            "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+          },
+          "span": "一线城市包括北京、上海、广州、深圳四座城市；"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/hr-03-expense-matrix.xlsx",
+            "content_hash_sha256": "5b6582c0fe665f27063f496144889a09b95d3cf676de5d87b28d7d62f55b5159"
+          },
+          "span": "实习生与外包人员因公出差须由项目负责人代为提交预算单，不享有客户业务招待额度，一线住宿上限固定450元每晚。"
+        }
+      ],
+      "note": "[hr][cross_doc][medium] 跨 docx + xlsx：深圳城市级别 + 实习生限制"
+    },
+    {
+      "case_id": "ent-02-018",
+      "domain": "cs",
+      "category": "cross_doc",
+      "difficulty": "hard",
+      "query": "企业版（Enterprise）客户当月可用性只有 99.3%，他能申请多少服务补偿？什么时候前要提交，提交后几个工作日审核完成？",
+      "messages": null,
+      "expected_answer": "企业版月费 8800 元（年付折合 89760 元/年）；99.3% 属于低于 99.50% 且不低于 99.00% 档，补偿当月实付订阅费的 25%（按标准月费算为 2200 元抵扣额）；须在故障发生次月 15 日 23:59 前提交申请，企业版在提交后 5 个工作日内完成审核并入账抵扣（不折现）。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-02-sla-and-escalation.docx",
+            "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+          },
+          "span": "月度可用性低于 99.50% 但不低于 99.00% 时，补偿当月实付订阅费的 25%；"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "服务补偿申请须于次月15日前提交，企业版5个工作日内完成审核入账，尊享版享3个工作日优先审核通道，仅抵扣后续账单。"
+        }
+      ],
+      "note": "[cs][cross_doc][hard] 跨 docx + xlsx：补偿比例 + 申请截止 + 审核周期"
+    },
+    {
+      "case_id": "ent-02-019",
+      "domain": "cs",
+      "category": "cross_doc",
+      "difficulty": "medium",
+      "query": "专业版（Pro）客户如果遇到 P1 故障，有没有服务可用性补偿？响应和升级时限是多少？",
+      "messages": null,
+      "expected_answer": "专业版不适用服务可用性补偿（仅企业版与尊享版享有 99.90% SLA 补偿）；专业版 P1 故障在工作日 09:00-21:00 提供 1 小时内首次响应，4 小时未解决自动升级 L2。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-02-sla-and-escalation.docx",
+            "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+          },
+          "span": "专业版（Pro）客户在工作日 09:00 至 21:00 提供 1 小时内首次响应，4 小时未解决自动升级 L2；"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-02-sla-and-escalation.docx",
+            "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+          },
+          "span": "云帆智联向企业版及尊享版付费客户承诺核心 API 与控制台月度服务可用性不低于 99.90%。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "不适用服务补偿"
+        }
+      ],
+      "note": "[cs][cross_doc][medium] 跨 docx + xlsx：Pro 响应时限与无补偿范围"
+    },
+    {
+      "case_id": "ent-02-020",
+      "domain": "cs",
+      "category": "cross_doc",
+      "difficulty": "medium",
+      "query": "企业客户采购了一批智能网关并且订阅了云帆企业版，分别在硬件 DOA 换新和云服务 P1 故障上享有什么绿色通道或时效保障？",
+      "messages": null,
+      "expected_answer": "硬件方面，智能网关签收 30 个自然日内出现 DOA 或主板故障，经远程核验出 DOA 单号可走绿色通道免费换全新整机并可签协议先行寄备机；云服务方面，企业版享 7×24 小时 15 分钟首次响应、30 分钟未缓解升级 L2、2 小时目标恢复及 99.90% 月度可用性保障。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-01-refund-and-warranty.md",
+            "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+          },
+          "span": "针对智能网关、会议一体机及边缘计算盒三类企业硬件，自签收之日起 30 个自然日内出现开箱即损（DOA，Dead On Arrival）或核心主板故障的，经技术支持远程核验并出具 DOA 工单号后，可直接走绿色通道免费换发全新整机，云帆智联在收到退回故障件前即可先行寄出备机（需签署备机回收协议）。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-02-sla-and-escalation.docx",
+            "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+          },
+          "span": "企业版（Enterprise）客户享受 7×24 小时响应，15 分钟内首次响应，若 30 分钟内未能缓解则自动升级至 L2 并抄送值班经理，目标在 2 小时内恢复服务或提供规避方案；"
+        }
+      ],
+      "note": "[cs][cross_doc][medium] 跨 md + docx：硬件 DOA 与软件 Enterprise SLA"
+    },
+    {
+      "case_id": "ent-02-021",
+      "domain": "ops",
+      "category": "cross_doc",
+      "difficulty": "hard",
+      "query": "一次生产灰度发布中出现网关 5xx 飙升到 0.3% 并触发了 P1 告警，按照规范从认领告警、回滚止损到事后复盘完整的时间要求是什么？",
+      "messages": null,
+      "expected_answer": "5xx > 0.1% 已触发灰度红线：P1 告警须在 5 分钟内认领（否则自动电话呼叫值班主管）并指定 IC；值班工程师须在 5 分钟内执行 yf-ctl rollback 回滚；回滚后 15 分钟内复核错误率与业务监控曲线；故障完全恢复后 48 小时内输出无指责复盘报告（COE）。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "回滚完成后必须在 15 分钟内复核错误率与业务监控曲线，并在 48 小时内输出无指责复盘报告（COE）。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-02-incident-architecture-guide.pdf",
+            "content_hash_sha256": "ea83d1e1e5e4ffcd799b41e0167c7d63347c3bdfa090e9fcd91b9e2ebea66bd1"
+          },
+          "span": "发生 P1 级生产故障时，值班工程师须遵循“先止损后追因”原则，5 分钟内认领告警并指定事件总指挥（IC），故障完全恢复后 48 小时内输出无指责复盘报告（COE）及带责任人的改进项。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-03-deployment-and-alerts.pdf",
+            "content_hash_sha256": "483001bee7000bc62e149bd2585f8bc37b7243e4f7b13b2d609e9fe3365cb239"
+          },
+          "span": "P1 级告警触发电话语音、短信与飞书群三重强提醒，若 5 分钟内未被认领则自动电话升级呼叫值班主管；"
+        }
+      ],
+      "note": "[ops][cross_doc][hard] 跨 md + 两份 pdf：P1 认领 + 回滚复核 + COE 闭环"
+    },
+    {
+      "case_id": "ent-02-022",
+      "domain": "ops",
+      "category": "cross_doc",
+      "difficulty": "hard",
+      "query": "如果一个企业版（Enterprise）租户调用开放 API 频繁收到 YF-42901，他当前的基准 QPS 和瞬时突发上限各是多少？",
+      "messages": null,
+      "expected_answer": "企业版（Enterprise）开放 API 基准配额为 200 QPS；网关令牌桶突发容量系数默认为 1.5 倍，因此瞬时突发上限为 300 个请求，超出即快速失败返回 YF-42901。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-03-membership-and-billing.xlsx",
+            "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+          },
+          "span": "企业版月费8800元，提供300席位、200QPS基准并发与365天审计日志，完整支持SAML2.0与LDAP目录同步并享有99.90%SLA保障。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "每个租户按订阅套餐分配基准 QPS，令牌桶突发容量系数默认为 1.5 倍（即基准 100 QPS 的租户允许瞬时突发至 150 个请求），超出令牌桶容量的请求立即快速失败返回 `YF-42901`"
+        }
+      ],
+      "note": "[ops][cross_doc][hard] 跨业务域（cs xlsx + ops md）：套餐 QPS × 1.5 突发上限"
+    },
+    {
+      "case_id": "ent-02-023",
+      "domain": "ops",
+      "category": "cross_doc",
+      "difficulty": "hard",
+      "query": "关于敏感信息保护，客服工单和后端生产日志各自明确禁止记录或索要哪些凭据？",
+      "messages": null,
+      "expected_answer": "客服与技术支持工单严禁索要客户明文登录密码、API Secret 明文、多因素动态验证码或完整银行卡号；后端生产日志在落盘或上报前必须对手机号、身份证号、银行卡号、访问令牌及 API 密钥掩码脱敏，禁止打印明文凭据。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/cs-02-sla-and-escalation.docx",
+            "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+          },
+          "span": "客服与技术支持人员严禁以任何形式向客户索要明文登录密码、API Secret 明文、多因素动态验证码或完整银行卡号。"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-03-deployment-and-alerts.pdf",
+            "content_hash_sha256": "483001bee7000bc62e149bd2585f8bc37b7243e4f7b13b2d609e9fe3365cb239"
+          },
+          "span": "所有业务日志在写入磁盘或上报日志采集器前，必须通过统一脱敏组件对手机号、身份证号、银行卡号、访问令牌及 API 密钥进行掩码替换，禁止打印明文凭据。"
+        }
+      ],
+      "note": "[ops][cross_doc][hard] 跨业务域（cs docx + ops pdf）：安全脱敏与凭据红线"
+    },
+    {
+      "case_id": "ent-02-024",
+      "domain": "ops",
+      "category": "cross_doc",
+      "difficulty": "medium",
+      "query": "当网关报错 YF-50401 时如何结合数据库慢查询治理规范一起排查？",
+      "messages": null,
+      "expected_answer": "YF-50401 表示上游处理超过网关 15 秒读取超时，应先按 trace_id 下钻定位慢 SQL 或外部依赖阻塞（批量导出应改异步任务，禁无限调大全局超时）；结合数据库治理规范，应用单条 SQL 超时硬上限为 3000ms、超过 500ms 即会触发慢 SQL 告警，且应核查 HikariCP 连接池是否合理配置。",
+      "expected_refusal": false,
+      "anchor_type": "SPAN",
+      "evidences": [
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-01-api-gateway-runbook.md",
+            "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+          },
+          "span": "| `YF-50401` | 504 | 上游微服务处理耗时超过网关读取超时阈值（默认 15 秒） | 按 `trace_id` 下钻定位慢 SQL 或外部依赖阻塞点；批量导出类接口应改用异步任务轮询，禁止无上限调大网关全局超时 |"
+        },
+        {
+          "doc_ref": {
+            "file_name": "docs/ops-02-incident-architecture-guide.pdf",
+            "content_hash_sha256": "ea83d1e1e5e4ffcd799b41e0167c7d63347c3bdfa090e9fcd91b9e2ebea66bd1"
+          },
+          "span": "应用层单条 SQL 执行超时硬上限设置为 3000 毫秒；数据库代理层将执行耗时超过 500 毫秒的语句标记为慢 SQL 并自动推送告警至对应研发群。"
+        }
+      ],
+      "note": "[ops][cross_doc][medium] 跨 md + pdf：YF-50401 与慢 SQL 治理联动"
+    }
+  ]
+}
