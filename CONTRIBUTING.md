@@ -29,6 +29,9 @@ monorepo；各子目录的 `CONTRIBUTING.md` 继续描述本模块特有约束�
 `kb-infrastructure` 中标记为 `browser` 的用例会启动真实 Chromium。准备好 Playwright Chromium 后，
 使用 `mvn -B -ntp -pl kb-infrastructure -am test -Dgroups=browser` 单独执行，避免环境依赖让基础门禁失去确定性。
 
+检索适配器的 `*IT` 用例需要真实的 Qdrant 与 Elasticsearch，本地默认跳过，由 CI 的 `search-engines` 任务执行。
+改动 `VectorStore` 或 `FulltextStore` 的实现时请先在本地跑一遍，命令见 [`kb-rag-server/README.md`](kb-rag-server/README.md#构建与运行)。
+
 涉及部署契约时，还需执行 compose、OpenAPI 与 Shell 语法校验，完整命令见
 [`kb-rag-deploy/CONTRIBUTING.md`](kb-rag-deploy/CONTRIBUTING.md)。
 

@@ -17,7 +17,7 @@ kb-rag-parser，管理台在 kb-rag-web，部署编排与跨仓文档在 kb-rag-
   `feat|fix|docs|chore|refactor|test(scope): 简述`
 - **接口先行**：涉及 API 变更的改动请先更新 `kb-rag-deploy/docs/openapi/kb-server.yaml`，
   再实现代码，保持契约与实现一致
-- **schema 变更只走 Flyway**：禁止手工 DDL。新迁移编号顺延（当前到 `V11`），已发布的脚本
+- **schema 变更只走 Flyway**：禁止手工 DDL。新迁移编号接在 `db/migration` 目录的最大版本之后，已发布的脚本
   永不修改；迁移向后兼容一个版本（先加列后删列、不重命名），CHANGELOG 对应条目标 `[schema]`
 
 ## 架构约束（改动前先读）
@@ -50,7 +50,8 @@ kb-api ──► kb-app ──► kb-domain ──► kb-common
 
 ## 测试
 
-- 基础测试不依赖任何外部中间件，可离线执行；请勿引入需要真实 MySQL / ES / Qdrant 的测试
+- 基础测试不依赖任何外部中间件，可离线执行。需要真实 ES / Qdrant 的用例命名为 `*IT` 并由环境变量开启，
+  默认跳过，在 CI 的 `search-engines` 任务中执行
 - 真实 Chromium 集成测试必须标记 `browser`，并与确定性的基础 CI 门禁分开执行
 - 新增领域算法必须带**精确断言**的单测（手算期望值），不接受「跑通就行」的冒烟测试
 - 修 bug 时补一条回归测试，注释写清这条测试在防什么
