@@ -1,0 +1,10 @@
+**/target/
+.git/
+.github/
+.idea/
+*.iml
+.env
+.env.*
+*.md
+logs/
+Dockerfile

@@ -41,6 +41,12 @@
 - kb-infrastructure 实现 `S3CompatibleConnector`（type=`s3`）：**复用已依赖的 MinIO SDK**（对象存储适配器同款），listObjects 带 prefix、单次列举上限 `max-objects-per-source`（默认 500，超出记 PARTIAL + last_error 说明截断）；仅保留扩展名在 `kb.upload.allowed-extensions` 白名单内的对象。
 - **endpoint 不过 UrlGuard**：连接器 endpoint 是管理员配置项而非终端用户输入，且合法场景就是内网 MinIO/OSS 内网域名——与 M12"用户给什么抓什么"的威胁模型不同。契约明示此取舍。
 
+> **endpoint 校验（2026-12-22 起）**：上面的取舍仍是默认行为，但登记、修改和每次建立连接时都会校验 endpoint。云厂商元数据地址（169.254.0.0/16、100.100.100.200、fd00:ec2::254）始终拒绝，否则持有配置权限的人可以借服务端读取云主机凭据；`EXT_SOURCE_ALLOW_INTERNAL_ADDRESS=false` 时其他内网地址也一并拒绝（默认 `true`）。连接不跟随重定向。
+>
+> **对象消失的处理**：默认只把明细记为 SKIPPED、不动文档。`EXT_SOURCE_TRASH_ON_VANISHED=true` 时把对应文档移入回收站（默认 `false`）。
+>
+> **凭据存储（Flyway V37）**：设置 `KB_CREDENTIAL_ENCRYPTION_KEY` 后，`secret_key` 以 AES-256-GCM 加密入库，启动时自动加密历史明文；不设置则保持明文。密钥丢失或更换后，需要逐条重新录入凭据。
+
 ### 2.2 同步语义（登记后异步首同步、手动 sync、定时任务三处共用）
 1. `testConnection` 失败 → 源级 FAILED + last_error，不逐对象；
 2. listObjects → 逐对象比对 item 行：`etag` 未变 → UNCHANGED 不触上传链；绑定文档在回收站 → SKIPPED（M12 同口径文案）；对象已从 bucket 消失 → item 记 SKIPPED"对象已不存在"（**弱绑定：不动文档**）；
@@ -118,6 +124,9 @@
 - `KbIndexConfig.multimodal_enabled`（默认 false）；开启且 provider 已配置时，索引管线对 **IMAGE 类 chunk**（内嵌图、独立上传图、扫描页 page_render——即 t_kb_image_asset 全部三 kind）额外产多模态向量：`embedImages` 原图字节。VLM 文本代理链路**保留不变**（多模态是加路不是换路，文本代理仍进主索引供 BM25/文本向量召回）。
 - 物理索引：`{kbId}_mm_{model}`、别名 `{kbId}_mm`，t_kb_index_registry 新行（engine 沿用部署引擎、embedding_provider/model 记多模态款）；双写同步行复用 t_kb_chunk_index_sync（physical_index_name 区分），补偿扫描零改动。
 - **引擎边界**：多模态向量仅写向量引擎（qdrant 模式写 Qdrant mm collection；lite/es 模式写 ES `{kbId}_mm` dense_vector 索引）；zero-key（无多模态 Key）→ 开关可存但索引跳过（EmbeddingStatus SKIPPED 先例）。
+
+> **生命周期（2026-12-22 修复）**：多模态索引此前不在启停、标签、删除和补偿的范围内，禁用的图片仍可能被召回，写失败的行也永远补不上。现在它与主索引一起更新，补偿时重新读取原图生成向量；补偿行指向已不存在的索引时直接终止重试。
+
 - 开关翻转 → 计入 chunk 指纹 → config_stale → 重建补齐/清除 mm 向量。
 
 ### 6.3 检索侧（第三召回路）
@@ -125,6 +134,7 @@
 - 融合：mm 路作为第三路参与 **RRF**；`fusion_mode=weighted` 时 mm 路不参与并记 degraded `mm_route_skipped`（先例：graph 与 weighted 互斥的 GraphFusionPolicy 单点，同一处扩展）；
 - mm 命中的是 IMAGE chunk（引擎里 chunk_id 同主索引同一行语义），去重靠 chunk_id ——同一 chunk 主路 mm 路都命中时 RRF 天然聚合；
 - provider 调用失败/超时 → 跳过 mm 路记 degraded `mm_route_unavailable`，主路不受影响。
+- 经已发布版本调用时不走多模态路，原因见 M6 契约 §0。
 
 ## 7. F6 以图搜图入口
 

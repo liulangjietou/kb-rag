@@ -153,12 +153,15 @@ class AnnotationMigrationServiceTest {
         givenTargetChunk(chunk(TARGET_CHUNK_ID, EXCERPT));
         when(annotationInheritanceService.payloadOf(annotation))
                 .thenReturn(Map.of(AnnotationPayloadKeys.AFTER_EXCERPT, "改写后的完整段落"));
+        // 目标版本被已发布版本引用时编辑会换一行，响应必须带新 id，否则前端会定位到已软删的分片。
+        when(chunkAnnotationService.edit(TARGET_CHUNK_ID, "改写后的完整段落"))
+                .thenReturn(chunk("ck_replacement", "改写后的完整段落"));
 
         AnnotationMigrationService.MigrationResult result =
                 service.migrate(ANNOTATION_ID, TARGET_CHUNK_ID);
 
         verify(chunkAnnotationService).edit(TARGET_CHUNK_ID, "改写后的完整段落");
-        assertEquals(List.of(TARGET_CHUNK_ID), result.changedChunkIds());
+        assertEquals(List.of("ck_replacement"), result.changedChunkIds());
     }
 
     @Test

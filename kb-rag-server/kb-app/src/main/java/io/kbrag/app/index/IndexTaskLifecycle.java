@@ -119,6 +119,7 @@ public class IndexTaskLifecycle {
     public void complete(KbTask task) {
         task.setStatus(TaskStatus.SUCCESS);
         task.setProgress(PROGRESS_DONE);
+        task.setInterruptedCount(0);
         kbTaskMapper.updateById(task);
         taskFailureTracker.recordSuccess(task.getTaskType());
     }

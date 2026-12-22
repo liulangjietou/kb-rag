@@ -34,6 +34,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Index administration and document writing shared by the Elasticsearch full text store and the
@@ -288,11 +289,24 @@ public class EsIndexAdmin {
      * @param enabled  new retrieval switch value
      */
     public void bulkUpdateEnabled(String alias, List<String> chunkIds, boolean enabled) {
+        bulkPartialUpdate(alias, chunkIds, Map.of(IndexFields.ENABLED, enabled));
+    }
+
+    /**
+     * 只改标签字段，其余字段（含向量）保持不变；对未入库 id 的容忍与 {@link #bulkUpdateEnabled} 相同。
+     *
+     * @param alias    alias of the target index
+     * @param chunkIds chunk ids to update
+     * @param tagIds   新的标签集合，空集合表示清空
+     */
+    public void bulkUpdateTagIds(String alias, List<String> chunkIds, List<String> tagIds) {
+        bulkPartialUpdate(alias, chunkIds, Map.of(IndexFields.TAG_IDS, tagIds));
+    }
+
+    private void bulkPartialUpdate(String alias, List<String> chunkIds, Map<String, Object> partial) {
         if (CollectionUtils.isEmpty(chunkIds)) {
             return;
         }
-        Map<String, Object> partial = new HashMap<>();
-        partial.put(IndexFields.ENABLED, enabled);
         List<BulkOperation> operations = new ArrayList<>(chunkIds.size());
         for (String chunkId : chunkIds) {
             UpdateOperation<Void, Map<String, Object>> operation =
@@ -303,7 +317,7 @@ public class EsIndexAdmin {
                             .build();
             operations.add(BulkOperation.of(op -> op.update(operation)));
         }
-        executeTolerantBulk(alias, operations, enabled);
+        executeTolerantBulk(alias, operations, partial.keySet());
     }
 
     /**
@@ -560,9 +574,9 @@ public class EsIndexAdmin {
      *
      * @param alias      alias the operations address
      * @param operations bulk operations
-     * @param enabled    value being written, logged for traceability
+     * @param fields     fields being written, logged for traceability
      */
-    private void executeTolerantBulk(String alias, List<BulkOperation> operations, boolean enabled) {
+    private void executeTolerantBulk(String alias, List<BulkOperation> operations, Set<String> fields) {
         try {
             BulkResponse response = client.bulk(BulkRequest.of(b -> b
                     .operations(operations)
@@ -581,17 +595,18 @@ public class EsIndexAdmin {
                 break;
             }
             if (blockingError != null) {
-                log.error("es enabled flag sync failed, errorCode={}, alias={}, reason={}",
-                        ErrorCode.INTERNAL_ERROR, alias, blockingError);
-                throw new BizException(ErrorCode.INTERNAL_ERROR, "elasticsearch enabled flag sync failed");
+                log.error("es partial update failed, errorCode={}, alias={}, fields={}, reason={}",
+                        ErrorCode.INTERNAL_ERROR, alias, fields, blockingError);
+                throw new BizException(ErrorCode.INTERNAL_ERROR, "elasticsearch partial update failed");
             }
-            log.info("es enabled flag synced, alias={}, enabled={}, chunks={}, notIndexed={}",
-                    alias, enabled, operations.size(), missing);
+            log.info("es partial update finished, alias={}, fields={}, chunks={}, notIndexed={}",
+                    alias, fields, operations.size(), missing);
         } catch (BizException e) {
             throw e;
         } catch (Exception e) {
-            log.error("es enabled flag sync failed, errorCode={}, alias={}", ErrorCode.INTERNAL_ERROR, alias, e);
-            throw new BizException(ErrorCode.INTERNAL_ERROR, "elasticsearch enabled flag sync failed", e);
+            log.error("es partial update failed, errorCode={}, alias={}, fields={}",
+                    ErrorCode.INTERNAL_ERROR, alias, fields, e);
+            throw new BizException(ErrorCode.INTERNAL_ERROR, "elasticsearch partial update failed", e);
         }
     }
 

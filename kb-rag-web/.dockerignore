@@ -1,0 +1,12 @@
+node_modules/
+dist/
+e2e/
+tests/
+test-results/
+playwright-report/
+.git/
+.github/
+.env
+.env.*
+*.md
+Dockerfile

@@ -64,7 +64,7 @@ public class ExtSource extends BaseEntity {
     @TableField("access_key")
     private String accessKey;
 
-    /** Secret credential half; stored in clear, never returned by the read API. */
+    /** Secret credential half; encrypted when a key is configured, never returned by the read API. */
     @TableField("secret_key")
     private String secretKey;
 

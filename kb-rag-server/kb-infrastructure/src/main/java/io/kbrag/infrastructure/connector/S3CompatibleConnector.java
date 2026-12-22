@@ -11,7 +11,9 @@ import io.minio.ListObjectsArgs;
 import io.minio.MinioClient;
 import io.minio.Result;
 import io.minio.messages.Item;
+import io.kbrag.domain.service.UrlGuard;
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import org.springframework.stereotype.Component;
 
@@ -30,9 +32,9 @@ import java.util.concurrent.TimeUnit;
  * {@code MinioObjectStorage} the client here is built per call from the source's own credentials -
  * every registered source points at a different store, so there is no bean to share.
  *
- * <p>The endpoint is deliberately not passed through the SSRF guard: it is an administrator
- * configuration value, not end user input, and its legitimate values are exactly the intranet
- * addresses the guard exists to block.
+ * <p>Endpoint 默认允许内网地址，因为自建对象存储通常就在内网；是否放行由
+ * {@code kb.ext-source.allow-internal-address} 决定，云元数据地址始终拒绝。登记时校验一次，连接时再由
+ * {@link UrlGuard} 充当 DNS 校验一次，避免登记之后域名改指向内网。
  *
  * @author owlzhangfq@gmail.com
  */
@@ -45,9 +47,20 @@ public class S3CompatibleConnector implements ExternalConnector {
     /** Routing key stored in {@code t_kb_ext_source.source_type}. */
     static final String TYPE = "s3";
 
+    private final UrlGuard urlGuard;
+
+    public S3CompatibleConnector(UrlGuard urlGuard) {
+        this.urlGuard = urlGuard;
+    }
+
     @Override
     public String type() {
         return TYPE;
+    }
+
+    @Override
+    public void validateConfig(ExtSourceConfig config) {
+        requireAllowedEndpoint(config);
     }
 
     @Override
@@ -121,7 +134,12 @@ public class S3CompatibleConnector implements ExternalConnector {
      * dead store stall a whole scheduled pass.
      */
     private MinioClient buildClient(ExtSourceConfig config) {
+        requireAllowedEndpoint(config);
         OkHttpClient httpClient = new OkHttpClient.Builder()
+                // S3 协议不依赖重定向；自动跟随会让远端把请求引到未经校验的地址字面量。
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .dns(urlGuard::resolveAllowedForExtSource)
                 .connectTimeout(config.timeoutMs(), TimeUnit.MILLISECONDS)
                 .readTimeout(config.timeoutMs(), TimeUnit.MILLISECONDS)
                 .writeTimeout(config.timeoutMs(), TimeUnit.MILLISECONDS)
@@ -134,6 +152,17 @@ public class S3CompatibleConnector implements ExternalConnector {
             builder.region(config.region());
         }
         return builder.build();
+    }
+
+    /** 地址字面量不经过 DNS，所以除了连接时的 DNS 校验，这里还要显式检查一次。 */
+    private void requireAllowedEndpoint(ExtSourceConfig config) {
+        String endpoint = config.endpoint();
+        HttpUrl url = endpoint == null ? null
+                : HttpUrl.parse(endpoint.contains("://") ? endpoint : "https://" + endpoint);
+        if (url == null) {
+            throw BizException.invalidParam("对象存储 endpoint 格式不正确");
+        }
+        urlGuard.resolveAllowedForExtSource(url.host());
     }
 
     /** S3 etags arrive wrapped in double quotes; the stored comparison value must not keep them. */

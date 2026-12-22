@@ -67,6 +67,11 @@ public class EsVectorStore implements VectorStore {
     }
 
     @Override
+    public void updateTagIds(String alias, List<String> chunkIds, List<String> tagIds) {
+        indexAdmin.bulkUpdateTagIds(alias, chunkIds, tagIds);
+    }
+
+    @Override
     public void updateEnabled(String alias, List<String> chunkIds, boolean enabled) {
         // Lite mode addresses the same document as the BM25 route, and a partial update is precisely
         // what keeps the embedding in place while the flag changes.

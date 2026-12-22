@@ -52,6 +52,17 @@ public class VersionArtifactReuser {
     private final BizIdGenerator bizIdGenerator;
 
     /**
+     * 判断来源版本是否还有分片可以复用；决定复用之后，它可能已经被归档清理。
+     *
+     * @param sourceVersionId 来源版本业务 id
+     * @return 仍有分片返回 {@code true}
+     */
+    public boolean hasChunks(String sourceVersionId) {
+        return chunkMapper.selectCount(new LambdaQueryWrapper<Chunk>()
+                .eq(Chunk::getDocumentVersionId, sourceVersionId)) > 0;
+    }
+
+    /**
      * Duplicates every chunk of a source version onto a target version.
      *
      * @param document            owning document

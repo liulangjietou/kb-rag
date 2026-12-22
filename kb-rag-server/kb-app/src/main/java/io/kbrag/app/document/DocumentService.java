@@ -1,9 +1,11 @@
 package io.kbrag.app.document;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.type.TypeReference;
+import io.kbrag.app.index.ChunkIndexWriter;
 import io.kbrag.app.index.IndexPipelineService;
 import io.kbrag.app.kb.KnowledgeBaseService;
 import io.kbrag.common.exception.BizException;
@@ -96,6 +98,7 @@ public class DocumentService {
     private final UploadValidator uploadValidator;
     private final KnowledgeBaseService knowledgeBaseService;
     private final IndexPipelineService indexPipelineService;
+    private final ChunkIndexWriter chunkIndexWriter;
     private final DocumentVersionPlanner versionPlanner;
     private final VersionFingerprintFactory fingerprintFactory;
     private final EmbeddingProvider embeddingProvider;
@@ -439,34 +442,51 @@ public class DocumentService {
         return new DownloadUrlView(url, document.getFileName(), document.getFileExt(), document.getFileSize());
     }
 
-    /** 更新文档标签并同步当前激活版本分片的 metadata.tag_ids，确保检索引擎 tag_ids 过滤立即可用。 */
+    /**
+     * 更新文档标签，并同步当前激活版本的分片与检索索引。
+     *
+     * <p>标签不参与切分和嵌入，因此只改标签字段，不重跑索引任务。清空要用显式的 {@code set null}：
+     * {@code updateById} 会跳过空字段，旧标签会原样留下。
+     *
+     * @param docId     文档业务 id
+     * @param rawTagIds 新的标签集合，空集合表示清空
+     * @return 更新后的文档
+     */
     @Transactional(rollbackFor = Exception.class)
     public Document updateTags(String docId, List<String> rawTagIds) {
         Document document = require(docId);
         List<String> normalized = normalizeTagIds(rawTagIds);
         document.setTagIds(normalized.isEmpty() ? null : JsonUtil.toJson(normalized));
-        documentMapper.updateById(document);
+        documentMapper.update(null, new LambdaUpdateWrapper<Document>()
+                .set(Document::getTagIds, document.getTagIds())
+                .eq(Document::getId, document.getId()));
         String versionId = document.getCurrentVersionId();
         if (StringUtils.isNotBlank(versionId)) {
             List<Chunk> chunks = chunkMapper.selectList(new LambdaQueryWrapper<Chunk>()
                     .eq(Chunk::getDocId, docId)
                     .eq(Chunk::getDocumentVersionId, versionId));
             for (Chunk chunk : chunks) {
-                Map<String, Object> metadata = StringUtils.isBlank(chunk.getMetadata())
-                        ? new LinkedHashMap<>()
-                        : new LinkedHashMap<>(JsonUtil.parse(chunk.getMetadata(), new TypeReference<>() {}));
-                if (normalized.isEmpty()) {
-                    metadata.remove(ChunkMetadataKeys.TAG_IDS);
-                } else {
-                    metadata.put(ChunkMetadataKeys.TAG_IDS, normalized);
-                }
-                chunk.setMetadata(metadata.isEmpty() ? null : JsonUtil.toJson(metadata));
-                chunkMapper.updateById(chunk);
+                chunkMapper.update(null, new LambdaUpdateWrapper<Chunk>()
+                        .set(Chunk::getMetadata, withTagIds(chunk.getMetadata(), normalized))
+                        .eq(Chunk::getId, chunk.getId()));
             }
-            submitAfterCommit(versionId, DocumentVersionPlanner.Reuse.none());
+            chunkIndexWriter.syncTagIds(document.getKbId(),
+                    chunks.stream().map(Chunk::getChunkId).toList(), normalized);
         }
         log.info("document tags updated, docId={}, tagCount={}", docId, normalized.size());
         return document;
+    }
+
+    private String withTagIds(String storedMetadata, List<String> tagIds) {
+        Map<String, Object> metadata = StringUtils.isBlank(storedMetadata)
+                ? new LinkedHashMap<>()
+                : new LinkedHashMap<>(JsonUtil.parse(storedMetadata, new TypeReference<>() {}));
+        if (tagIds.isEmpty()) {
+            metadata.remove(ChunkMetadataKeys.TAG_IDS);
+        } else {
+            metadata.put(ChunkMetadataKeys.TAG_IDS, tagIds);
+        }
+        return metadata.isEmpty() ? null : JsonUtil.toJson(metadata);
     }
 
     private List<String> normalizeTagIds(List<String> rawTagIds) {

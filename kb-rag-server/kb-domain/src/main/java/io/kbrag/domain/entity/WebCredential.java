@@ -21,8 +21,8 @@ import lombok.ToString;
  * That makes {@code (tenant_id, host)} the identity of a credential and the only key any lookup
  * may use - a lookup by host alone hands one tenant's password to another tenant's fetch.
  *
- * <p>The secret is stored in clear, the same recorded decision (D17) as the S3 secret of
- * {@link ExtSource}: single administrator console deployed inside an isolated network. The read
+ * <p>The secret is encrypted at rest once {@code kb.security.credential-encryption-key} is set and stays
+ * in clear without it, the same as the S3 secret of {@link ExtSource}. The read
  * API never returns the column, and {@code @ToString} excludes it from every log line.
  *
  * @author owlzhangfq@gmail.com

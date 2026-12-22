@@ -58,4 +58,8 @@ public class KbTask extends BaseEntity {
      */
     @TableField("skipped_count")
     private Integer skippedCount;
+
+    /** 连续因进程退出而中断的次数，成功后归零；续跑扫描据此判断要不要放弃。 */
+    @TableField("interrupted_count")
+    private Integer interruptedCount;
 }

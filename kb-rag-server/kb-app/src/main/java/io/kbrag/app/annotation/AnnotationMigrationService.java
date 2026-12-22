@@ -16,7 +16,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -94,11 +93,13 @@ public class AnnotationMigrationService {
      * replaying the same edit leaves the normalised text equal and is skipped by the workbench, and the
      * review item is already closed. The response says which of the two happened.
      *
+     * <p>这里不开启外层事务：编辑要调用远程嵌入模型，外层事务会让数据库连接一直占用到模型返回。重放本身
+     * 幂等，标注状态更新失败时再次提交即可。
+     *
      * @param annotationId  annotation business id
      * @param targetChunkId chunk of the active version the annotation is applied to
      * @return what was applied and the state the annotation is now in
      */
-    @Transactional(rollbackFor = Exception.class)
     public MigrationResult migrate(String annotationId, String targetChunkId) {
         Annotation annotation = requireAnnotation(annotationId);
         Chunk target = requireChunk(targetChunkId);
@@ -157,8 +158,8 @@ public class AnnotationMigrationService {
             // truncated excerpt back as the content of a chunk would delete the tail of a passage silently.
             throw BizException.invalidParam("该编辑标注的改后文本已截断，无法完整迁移，请手动编辑目标分片");
         }
-        chunkAnnotationService.edit(target.getChunkId(), content);
-        return List.of(target.getChunkId());
+        // 目标版本被已发布版本引用时，编辑会写入新的分片行，因此以返回值里的 id 为准。
+        return List.of(chunkAnnotationService.edit(target.getChunkId(), content).getChunkId());
     }
 
     /**

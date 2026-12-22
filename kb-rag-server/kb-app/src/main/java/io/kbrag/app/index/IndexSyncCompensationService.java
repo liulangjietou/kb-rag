@@ -26,6 +26,8 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * Repairs the divergence between the chunk fact source and the search engines.
@@ -60,6 +62,7 @@ public class IndexSyncCompensationService {
     private final ChunkIndexSyncMapper chunkIndexSyncMapper;
     private final ChunkMapper chunkMapper;
     private final IndexAliasManager indexAliasManager;
+    private final MultimodalIndexManager multimodalIndexManager;
     private final ChunkIndexWriter chunkIndexWriter;
     private final EmbeddingProvider embeddingProvider;
     private final KnowledgeBaseService knowledgeBaseService;
@@ -160,16 +163,17 @@ public class IndexSyncCompensationService {
             return 0;
         }
 
-        IndexTarget target = resolveTarget(chunks.get(0).getKbId(), physicalIndexName);
+        String kbId = chunks.get(0).getKbId();
+        IndexTarget target = resolveTarget(kbId, physicalIndexName);
         if (target == null) {
-            log.error("no write target matches the physical index, errorCode={}, index={}, chunks={}",
-                    ErrorCode.INTERNAL_ERROR, physicalIndexName, chunks.size());
-            return 0;
+            return physicalIndexName.equals(multimodalIndexManager.currentPhysicalName(kbId))
+                    ? compensateMultimodal(kbId, physicalIndexName, rows, chunks)
+                    : abandonUnknownTarget(rows, physicalIndexName);
         }
 
         try {
             Map<String, float[]> vectors = target.carriesVector()
-                    ? embedWithTenant(chunks, physicalIndexName) : Map.of();
+                    ? withTenant(kbId, physicalIndexName, () -> embed(chunks)) : Map.of();
             chunkIndexWriter.writeTarget(target, chunks, vectors);
             log.info("index sync compensated, index={}, chunks={}, reEmbedded={}",
                     physicalIndexName, chunks.size(), target.carriesVector());
@@ -178,6 +182,38 @@ public class IndexSyncCompensationService {
             recordFailure(rows, physicalIndexName, e);
             return 0;
         }
+    }
+
+    /**
+     * 重放多模态索引的写入，向量来自图片而不是正文，因此不能走文本索引的重放路径。
+     */
+    private int compensateMultimodal(String kbId, String physicalIndexName, List<ChunkIndexSync> rows,
+                                     List<Chunk> chunks) {
+        try {
+            Set<String> written = withTenant(kbId, physicalIndexName,
+                    () -> multimodalIndexManager.replay(kbId, chunks));
+            List<ChunkIndexSync> unreadable = rows.stream()
+                    .filter(row -> !written.contains(row.getChunkId())).toList();
+            if (CollectionUtils.isNotEmpty(unreadable)) {
+                recordFailure(unreadable, physicalIndexName,
+                        new IllegalStateException("chunk image is not readable"));
+            }
+            return written.size();
+        } catch (Exception e) {
+            recordFailure(rows, physicalIndexName, e);
+            return 0;
+        }
+    }
+
+    /**
+     * 处理指向未知索引的记录，通常是切换嵌入模型后遗留的旧索引。
+     *
+     * <p>必须计入重试次数：扫描按 id 升序取固定批量，这些行不推进就会一直占住批次，排在后面的正常记录
+     * 再也得不到补偿。
+     */
+    private int abandonUnknownTarget(List<ChunkIndexSync> rows, String physicalIndexName) {
+        recordFailure(rows, physicalIndexName, new IllegalStateException("no write target matches the index"));
+        return 0;
     }
 
     /**
@@ -206,14 +242,14 @@ public class IndexSyncCompensationService {
     }
 
     /** Binds scheduled compensation spend to the knowledge base tenant before calling the provider. */
-    private Map<String, float[]> embedWithTenant(List<Chunk> chunks, String physicalIndexName) {
-        KnowledgeBase base = knowledgeBaseService.find(chunks.get(0).getKbId());
+    private <T> T withTenant(String kbId, String physicalIndexName, Supplier<T> call) {
+        KnowledgeBase base = knowledgeBaseService.find(kbId);
         if (base == null) {
-            throw BizException.notFound("knowledge base not found: " + chunks.get(0).getKbId());
+            throw BizException.notFound("knowledge base not found: " + kbId);
         }
         ModelUsageContext context = new ModelUsageContext(base.getTenantId(),
                 ModelUsageContext.SOURCE_SCHEDULED, physicalIndexName);
-        return ModelUsageContextHolder.with(context, () -> embed(chunks));
+        return ModelUsageContextHolder.with(context, call);
     }
 
     /**

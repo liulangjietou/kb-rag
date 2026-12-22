@@ -264,7 +264,7 @@ backup_qdrant() {
   fi
   local cols_json="${out_dir}/collections.json"
   local http_code
-  http_code="$(curl -s -o "${cols_json}" -w '%{http_code}' "${auth_args[@]}" "${QDRANT_URI}/collections")"
+  http_code="$(curl -s -o "${cols_json}" -w '%{http_code}' ${auth_args[@]+"${auth_args[@]}"} "${QDRANT_URI}/collections")"
   if [[ "${http_code}" != "200" ]]; then
     log_error "qdrant collections listing failed (http ${http_code}), see ${cols_json}"
     QDRANT_STATUS="failed"
@@ -283,7 +283,7 @@ backup_qdrant() {
     local snap_resp="${out_dir}/${col}.snapshot.json"
     local snap_code
     snap_code="$(curl -s -o "${snap_resp}" -w '%{http_code}' --max-time "${QDRANT_SNAPSHOT_TIMEOUT_SEC}" \
-      -X POST "${auth_args[@]}" "${QDRANT_URI}/collections/${col}/snapshots")"
+      -X POST ${auth_args[@]+"${auth_args[@]}"} "${QDRANT_URI}/collections/${col}/snapshots")"
     if [[ "${snap_code}" != "200" ]]; then
       log_error "qdrant snapshot create failed for ${col} (http ${snap_code}), see ${snap_resp}"
       QDRANT_STATUS="failed"
@@ -298,14 +298,14 @@ backup_qdrant() {
     fi
     local dl_code
     dl_code="$(curl -s -o "${out_dir}/${col}.snapshot" -w '%{http_code}' --max-time "${QDRANT_SNAPSHOT_TIMEOUT_SEC}" \
-      "${auth_args[@]}" "${QDRANT_URI}/collections/${col}/snapshots/${snap_name}")"
+      ${auth_args[@]+"${auth_args[@]}"} "${QDRANT_URI}/collections/${col}/snapshots/${snap_name}")"
     if [[ "${dl_code}" != "200" ]]; then
       log_error "qdrant snapshot download failed for ${col}/${snap_name} (http ${dl_code})"
       QDRANT_STATUS="failed"
       return 1
     fi
     # 清理 Qdrant 容器内临时快照，避免数据卷膨胀
-    curl -s -o /dev/null -X DELETE "${auth_args[@]}" "${QDRANT_URI}/collections/${col}/snapshots/${snap_name}" || true
+    curl -s -o /dev/null -X DELETE ${auth_args[@]+"${auth_args[@]}"} "${QDRANT_URI}/collections/${col}/snapshots/${snap_name}" || true
   done
   QDRANT_SIZE="$(dir_size_bytes "${out_dir}")"
   QDRANT_STATUS="ok"

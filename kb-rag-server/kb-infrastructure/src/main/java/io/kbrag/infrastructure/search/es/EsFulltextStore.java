@@ -51,6 +51,11 @@ public class EsFulltextStore implements FulltextStore {
     }
 
     @Override
+    public void updateTagIds(String alias, List<String> chunkIds, List<String> tagIds) {
+        indexAdmin.bulkUpdateTagIds(alias, chunkIds, tagIds);
+    }
+
+    @Override
     public void updateEnabled(String alias, List<String> chunkIds, boolean enabled) {
         indexAdmin.bulkUpdateEnabled(alias, chunkIds, enabled);
     }

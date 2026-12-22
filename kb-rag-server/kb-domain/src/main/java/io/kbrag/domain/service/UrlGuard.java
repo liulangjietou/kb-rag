@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -24,7 +25,8 @@ import java.util.Set;
  * both kb-app and the kb-infrastructure fetcher can share.
  *
  * <p>{@code kb.web-import.allow-internal-address} disarms only the internal-address rejection, for
- * development and intranet deployments; the scheme, credential and host checks always stand.
+ * development and intranet deployments; the scheme, credential, host and cloud metadata checks
+ * always stand.
  *
  * @author owlzhangfq@gmail.com
  */
@@ -64,20 +66,54 @@ public class UrlGuard {
         if (host == null || host.isBlank()) {
             throw BizException.invalidParam("URL 缺少主机名");
         }
-        for (InetAddress address : resolve(host)) {
-            if (isInternal(address)) {
-                if (properties.getWebImport().isAllowInternalAddress()) {
-                    // Explicitly disarmed by configuration; log every admission so an audit can see
-                    // exactly which internal addresses were fetched under the relaxed policy.
-                    log.info("internal address admitted by allow-internal-address switch, host={}, address={}",
-                            host, address.getHostAddress());
-                    continue;
-                }
+        resolveAllowed(host);
+        return uri;
+    }
+
+    /**
+     * 解析主机名，并保证返回的每个地址都允许访问。
+     *
+     * <p>供抓取器作为连接时的 DNS 实现：连接使用的正是这里校验过的地址。如果校验和连接各自解析一次，
+     * 攻击者控制的域名可以在两次之间从公网地址切换到内网地址。
+     *
+     * @param host 主机名或地址字面量
+     * @return 已通过校验的全部地址
+     */
+    public List<InetAddress> resolveAllowed(String host) {
+        return resolveAllowed(host, properties.getWebImport().isAllowInternalAddress());
+    }
+
+    /**
+     * 解析外部数据源的主机名，内网地址是否放行由 {@code kb.ext-source.allow-internal-address} 决定。
+     *
+     * @param host 主机名或地址字面量
+     * @return 已通过校验的全部地址
+     */
+    public List<InetAddress> resolveAllowedForExtSource(String host) {
+        return resolveAllowed(host, properties.getExtSource().isAllowInternalAddress());
+    }
+
+    private List<InetAddress> resolveAllowed(String host, boolean internalAllowed) {
+        List<InetAddress> addresses = List.of(resolve(host));
+        for (InetAddress address : addresses) {
+            if (InternalAddressRanges.isCloudMetadata(address)) {
+                // 元数据端点会直接吐出云凭据，没有任何合法内容，因此开关也不能放行。
+                log.info("cloud metadata address rejected, host={}, address={}", host, address.getHostAddress());
+                throw BizException.invalidParam("该地址指向云元数据服务，禁止访问");
+            }
+            if (!InternalAddressRanges.isInternal(address)) {
+                continue;
+            }
+            if (!internalAllowed) {
                 log.info("url rejected by ssrf guard, host={}, address={}", host, address.getHostAddress());
                 throw BizException.invalidParam("该地址指向内网或本机，禁止抓取");
             }
+            // Explicitly admitted by configuration; logged so an audit can see exactly which internal
+            // addresses were reached under the relaxed policy.
+            log.info("internal address admitted by configuration, host={}, address={}",
+                    host, address.getHostAddress());
         }
-        return uri;
+        return addresses;
     }
 
     private URI parse(String url) {
@@ -94,17 +130,5 @@ public class UrlGuard {
         } catch (UnknownHostException e) {
             throw BizException.invalidParam("无法解析该域名");
         }
-    }
-
-    /**
-     * Whether an address is unreachable-from-outside territory: loopback, RFC1918, link local
-     * (which covers 169.254.169.254, the metadata endpoint), multicast or the wildcard.
-     */
-    private boolean isInternal(InetAddress address) {
-        return address.isLoopbackAddress()
-                || address.isSiteLocalAddress()
-                || address.isLinkLocalAddress()
-                || address.isMulticastAddress()
-                || address.isAnyLocalAddress();
     }
 }

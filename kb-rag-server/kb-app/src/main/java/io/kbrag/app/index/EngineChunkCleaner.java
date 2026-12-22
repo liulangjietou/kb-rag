@@ -117,7 +117,7 @@ public class EngineChunkCleaner {
      * @param kbId     knowledge base business id
      * @param chunkIds chunk ids to remove
      */
-    @Async(AsyncConfig.INDEX_EXECUTOR)
+    @Async(AsyncConfig.INDEX_MAINTENANCE_EXECUTOR)
     public void removeAsync(String kbId, List<String> chunkIds) {
         try {
             remove(kbId, chunkIds);

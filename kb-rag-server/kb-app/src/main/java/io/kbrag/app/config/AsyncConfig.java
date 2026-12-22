@@ -5,6 +5,7 @@ import io.kbrag.domain.context.ModelUsageContextHolder;
 import io.kbrag.domain.model.ModelUsageContext;
 import io.kbrag.domain.config.KbProperties;
 import org.slf4j.MDC;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.task.TaskDecorator;
@@ -36,8 +37,8 @@ import java.util.concurrent.ThreadPoolExecutor;
  * {@link ThreadPoolTaskExecutor} only grows past its core size once the queue is <em>full</em>, so a pool
  * with both a deep queue and a larger max never reaches that max and its declared ceiling is a lie the
  * next reader believes - the old indexing {@code core=2, max=4} behind a 200 deep queue never left 2, and
- * a batch upload of fifty files was processed two at a time. The two unqueued pools (retrieval and chat
- * stream) are the deliberate exception: with no queue to fill, growth to max is the <em>first</em> thing
+ * a batch upload of fifty files was processed two at a time. The unqueued pools (retrieval, recall and
+ * chat stream) are the deliberate exception: with no queue to fill, growth to max is the <em>first</em> thing
  * that happens, which is exactly the "absorb the burst, then reject" shape they want. Everywhere else the
  * core size is the concurrency that actually happens, and there is only one number to read.
  * {@code AsyncConfigTest} pins this rule so the third occurrence cannot ship.
@@ -47,15 +48,19 @@ import java.util.concurrent.ThreadPoolExecutor;
  *
  * @author owlzhangfq@gmail.com
  */
+@Slf4j
 @Configuration
 @EnableAsync
 public class AsyncConfig {
 
-    /** Bean name referenced by the {@code @Async} annotation of the pipeline. */
+    /** Bean name of the pool the index pipeline runs on. */
     public static final String INDEX_EXECUTOR = "indexTaskExecutor";
 
     /** Bean name of the pool the timeout guarded retrieval stages run on. */
     public static final String RETRIEVAL_EXECUTOR = "retrievalTaskExecutor";
+
+    /** Bean name of the pool the knowledge bases of one multi base search are recalled on. */
+    public static final String RECALL_EXECUTOR = "recallTaskExecutor";
 
     /** Bean name of the pool one evaluation run's execution is submitted to. */
     public static final String EVAL_EXECUTOR = "evalTaskExecutor";
@@ -81,14 +86,34 @@ public class AsyncConfig {
     /** Bean name of the pool the embedding batches of one document are spread over. */
     public static final String EMBED_EXECUTOR = "embedTaskExecutor";
 
-    /** Queue depth of the indexing pool, see the shape rule in the class comment. */
-    private static final int QUEUE_CAPACITY = 200;
+    /** Bean name of the pool the best effort engine housekeeping runs on. */
+    public static final String INDEX_MAINTENANCE_EXECUTOR = "indexMaintenanceExecutor";
+
+    /**
+     * 索引队列不设上限。
+     *
+     * <p>一次重建会为知识库的每篇文档提交一个任务，排队的只是一个版本 id，几乎不占内存。有上限的队列会在
+     * 中途拒绝，剩下的文档既没有排上队也没有留下任何记录。
+     */
+    private static final int QUEUE_CAPACITY = Integer.MAX_VALUE;
     private static final String THREAD_PREFIX = "kb-index-";
+
+    /** 停机时留给正在处理的文档的收尾时间；没赶上的由续跑扫描接手。 */
+    private static final int INDEX_SHUTDOWN_GRACE_SECONDS = 30;
+
+    private static final int INDEX_MAINTENANCE_POOL_SIZE = 1;
+    private static final int INDEX_MAINTENANCE_QUEUE_CAPACITY = 1000;
+    private static final String INDEX_MAINTENANCE_THREAD_PREFIX = "kb-index-maint-";
 
     private static final int RETRIEVAL_CORE_POOL_SIZE = 4;
     private static final int RETRIEVAL_MAX_POOL_SIZE = 16;
     private static final int RETRIEVAL_QUEUE_CAPACITY = 0;
     private static final String RETRIEVAL_THREAD_PREFIX = "kb-retrieval-";
+
+    private static final int RECALL_CORE_POOL_SIZE = 4;
+    private static final int RECALL_MAX_POOL_SIZE = 16;
+    private static final int RECALL_QUEUE_CAPACITY = 0;
+    private static final String RECALL_THREAD_PREFIX = "kb-recall-";
 
     /**
      * One run submission can create up to 6 runs and each is handed to this pool independently, so the
@@ -184,6 +209,32 @@ public class AsyncConfig {
         executor.setQueueCapacity(QUEUE_CAPACITY);
         executor.setThreadNamePrefix(THREAD_PREFIX);
         executor.setTaskDecorator(requestIdPropagatingDecorator());
+        // 默认停机方式会直接中断线程，每次发版都会把正在处理的文档标成失败。
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(INDEX_SHUTDOWN_GRACE_SECONDS);
+        executor.initialize();
+        return executor;
+    }
+
+    /**
+     * 创建引擎残留清理和版本保留的线程池。
+     *
+     * <p>这两件事都由别的操作顺带触发（一次检索、一次版本激活），本身可以晚做甚至不做：下一次触发会重新
+     * 发现同样的残留。因此队列满时丢弃并记日志，绝不能让检索或激活跟着失败；也不与索引共用线程池，否则
+     * 大批量重建期间清理要排在几千篇文档之后。
+     *
+     * @return executor used by the best effort housekeeping
+     */
+    @Bean(INDEX_MAINTENANCE_EXECUTOR)
+    public Executor indexMaintenanceExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(INDEX_MAINTENANCE_POOL_SIZE);
+        executor.setMaxPoolSize(INDEX_MAINTENANCE_POOL_SIZE);
+        executor.setQueueCapacity(INDEX_MAINTENANCE_QUEUE_CAPACITY);
+        executor.setThreadNamePrefix(INDEX_MAINTENANCE_THREAD_PREFIX);
+        executor.setRejectedExecutionHandler((task, pool) ->
+                log.info("index maintenance queue is full, task dropped, queued={}", pool.getQueue().size()));
+        executor.setTaskDecorator(requestIdPropagatingDecorator());
         executor.initialize();
         return executor;
     }
@@ -204,6 +255,27 @@ public class AsyncConfig {
         executor.setMaxPoolSize(RETRIEVAL_MAX_POOL_SIZE);
         executor.setQueueCapacity(RETRIEVAL_QUEUE_CAPACITY);
         executor.setThreadNamePrefix(RETRIEVAL_THREAD_PREFIX);
+        executor.setTaskDecorator(requestIdPropagatingDecorator());
+        executor.initialize();
+        return executor;
+    }
+
+    /**
+     * 创建多知识库检索的并行召回线程池。
+     *
+     * <p>不与 {@link #RETRIEVAL_EXECUTOR} 共用：那个池在满载时拒绝任务，换来改写和重排的即时降级；而召回
+     * 不能降级成「少搜一个库」，满载时必须由提交线程自己执行，也就是退回到串行召回。
+     *
+     * @return executor used by the multi base recall
+     */
+    @Bean(RECALL_EXECUTOR)
+    public Executor recallTaskExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(RECALL_CORE_POOL_SIZE);
+        executor.setMaxPoolSize(RECALL_MAX_POOL_SIZE);
+        executor.setQueueCapacity(RECALL_QUEUE_CAPACITY);
+        executor.setThreadNamePrefix(RECALL_THREAD_PREFIX);
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
         executor.setTaskDecorator(requestIdPropagatingDecorator());
         executor.initialize();
         return executor;

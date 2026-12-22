@@ -1,6 +1,7 @@
 package io.kbrag.app.websource;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import io.kbrag.app.security.CredentialCipher;
 import io.kbrag.common.exception.BizException;
 import io.kbrag.domain.entity.WebCredential;
 import io.kbrag.domain.enums.WebAuthType;
@@ -52,6 +53,7 @@ public class WebCredentialService {
 
     private final WebCredentialMapper webCredentialMapper;
     private final BizIdGenerator bizIdGenerator;
+    private final CredentialCipher credentialCipher;
 
     /**
      * Lists the calling tenant's credentials, newest first. Secrets ride along inside the entity but
@@ -95,7 +97,7 @@ public class WebCredentialService {
         credential.setHost(normalizedHost);
         credential.setAuthType(authType);
         credential.setUsername(authType == WebAuthType.BASIC ? username : null);
-        credential.setSecret(secret);
+        credential.setSecret(credentialCipher.encrypt(secret));
         credential.setHeaderName(authType == WebAuthType.HEADER ? headerName : null);
         credential.setEnabled(enabled ? ENABLED : DISABLED);
         webCredentialMapper.insert(credential);
@@ -123,7 +125,7 @@ public class WebCredentialService {
             credential.setUsername(username);
         }
         if (secret != null && !secret.isBlank()) {
-            credential.setSecret(secret);
+            credential.setSecret(credentialCipher.encrypt(secret));
         }
         if (headerName != null) {
             credential.setHeaderName(headerName);
@@ -174,7 +176,11 @@ public class WebCredentialService {
                 .eq(WebCredential::getTenantId, tenantId)
                 .eq(WebCredential::getHost, host.toLowerCase(Locale.ROOT))
                 .eq(WebCredential::getEnabled, ENABLED));
-        return credential == null ? null : FetchCredential.of(credential);
+        if (credential == null) {
+            return null;
+        }
+        credential.setSecret(credentialCipher.decrypt(credential.getSecret()));
+        return FetchCredential.of(credential);
     }
 
     private WebCredential require(String credentialId) {

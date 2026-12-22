@@ -39,7 +39,7 @@
 - 认证使用 `Authorization: Basic base64(email:apiToken)`，只发往登记 Site URL 的同 scheme/host/port。JDK HttpClient 禁止自动重定向；绝对 next URL 若跨 origin，在发请求前拒绝，防止 Token 外带。
 - 每个请求沿用 `kb.ext-source.fetch-timeout-ms`；元数据响应上限 5 MiB，正文响应受 `kb.upload.max-file-size-mb` 约束。M23 同时将 S3 `readAllBytes` 收敛为同一上传体积上限，避免远端对象无界占用堆内存。
 - endpoint 是持 `doc:write` 的管理员配置，不经过面向终端用户 URL 导入的 `UrlGuard`；Confluence Cloud 强制 HTTPS。若部署允许管理员登记恶意代理，风险边界与 M14 的自定义 S3 endpoint 相同。
-- API Token 延续 V15/D17 的明文存储决策，仅适合自托管、受控管理员和网络隔离场景。Atlassian 明确建议面向多客户分发的应用使用 OAuth 2.0 3LO；Marketplace 化前必须迁移，不得继续收集客户个人 Token。
+- API Token 默认明文存储，设置 `KB_CREDENTIAL_ENCRYPTION_KEY` 后加密入库（见 M14 契约 §2.1）；明文方式仅适合自托管、受控管理员和网络隔离场景。Atlassian 明确建议面向多客户分发的应用使用 OAuth 2.0 3LO；Marketplace 化前必须迁移，不得继续收集客户个人 Token。
 
 ## 4. 控制台与兼容性
 

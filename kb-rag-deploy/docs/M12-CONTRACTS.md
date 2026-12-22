@@ -41,6 +41,11 @@
 - `UrlGuard.validate(url)`：仅 `http/https`；禁 userinfo（`user@host` 形态直接拒）；host 解析出的**每个** InetAddress 均须非回环/非私网（10/172.16-31/192.168）/非链路本地（169.254）/非组播/非通配（0.0.0.0）；解析失败 → INVALID_PARAM。中文拒绝消息（如"该地址指向内网，禁止抓取"）。
 - 重定向不交给 HttpURLConnection 自动跟随：抓取器手动跟随 ≤ `max-redirects`（默认 3）次，**每一跳重新过 UrlGuard**——防"公网 URL 302 到 169.254.169.254"的经典绕过。
 
+> **防护补强（2026-12-22）**：
+> - 拒绝的网段补齐运营商级 NAT（100.64/10）、IPv6 唯一本地地址（fc00::/7）、文档与保留网段，并识别把内网 IPv4 藏在 NAT64、6to4、IPv4 兼容地址里的写法。
+> - 校验移到建立连接时执行（OkHttp 的 DNS 钩子）：连接只使用刚通过校验的地址，域名在校验后改指内网也连不过去。
+> - 残余边界：JS 渲染由 Chromium 自行解析域名，仍有重绑定窗口；为 JVM 配置 HTTP 代理时由代理解析域名，钩子不生效。这两种情况要靠容器或主机的出站网络策略隔离。
+
 ### 3.3 抓取器（WebPageFetcher：kb-domain 定义 port，kb-infrastructure 实现）
 - `FetchedPage fetch(String url)`：RestClient + `SimpleClientHttpRequestFactory`（连接/读取超时 = `fetch-timeout-ms`），流式读且累计超过 `max-page-size-mb` 即中止（不能只信 Content-Length）。
 - Content-Type 白名单：`text/html`、`application/xhtml+xml`、`text/plain`、`text/markdown`（缺省按 text/html 处理）；白名单外（pdf/图片/二进制）→ INVALID_PARAM"仅支持网页与文本类内容"。text/plain、text/markdown 派生文件名后缀相应用 .txt/.md。

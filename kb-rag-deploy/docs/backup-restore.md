@@ -13,7 +13,8 @@
 | MySQL | `mysqldump --single-transaction`（InnoDB 一致性快照，不锁表，kb_rag 全库） | `mysql/kb_rag.sql.gz` |
 | Elasticsearch | `_snapshot` API，仓库类型 `fs`，仅覆盖 `kb_*` 业务索引 | `es-snapshot.json`（仓库名/快照名指针）+ 快照物理数据写入共享仓库目录 |
 | MinIO | `mc mirror`，`kb-files` 桶全量镜像 | `minio/kb-files/...` |
-| 汇总 | — | `manifest.json`（三段各自 status + 体积） |
+| Qdrant（full 模式，设置 `QDRANT_URI` 时） | 逐集合快照，覆盖全部 `kb_*` 集合 | `qdrant/` |
+| 汇总 | — | `manifest.json`（各段 status + 体积） |
 
 **RPO 目标 ≤24h**：建议 cron 每日调度（脚本头注释含示例）：
 
@@ -55,7 +56,7 @@ BACKUP_KEEP_COUNT=14 ./scripts/backup.sh     # 临时调整轮转保留份数（
 ./scripts/restore.sh ./backup/20260726T120000Z --yes    # 跳过确认（演练/CI 自动化用）
 ```
 
-恢复顺序固定 **MySQL → Elasticsearch → MinIO**：
+恢复顺序固定 **MySQL → Elasticsearch → MinIO → Qdrant**（未启用 Qdrant 时跳过最后一段）：
 1. `DROP DATABASE IF EXISTS kb_rag` 后从 `mysql/*.sql.gz` 全量重建（先 DROP 是为了
    清掉 dump 之后新增、dump 里没有的表，恢复到备份时点而不是与当前状态合并）；
 2. 删除当前所有 `kb_*` 索引（`DELETE /kb_*`，`action.destructive_requires_name=false`
@@ -63,6 +64,12 @@ BACKUP_KEEP_COUNT=14 ./scripts/backup.sh     # 临时调整轮转保留份数（
    仓库名/快照名执行 `_restore`；
 3. `mc mirror --remove` 把 `minio/<bucket>/` 逆向镜像回桶（`--remove` 会删除桶里
    多出来、备份时点不存在的对象，做到真正的「恢复到备份时点」）。
+
+full 模式下，Qdrant 集合恢复后脚本会按 MySQL 中的 `t_kb_index_registry` 重建别名：Qdrant 的集合快照不包含别名，
+缺了别名，向量检索会全部失败。旧版本脚本产出的备份同样适用，重新执行一次恢复即可。
+
+凭据加密密钥 `KB_CREDENTIAL_ENCRYPTION_KEY` 不在备份产物里，需要单独保管。缺少原密钥时，恢复出的外部数据源与
+站点凭据无法使用，只能重新录入。
 
 任一段失败立即中止（fast-fail），不会继续跑下一段。恢复完成后脚本会打印验证提示
 （chunk 行数、`_cat/indices/kb_*`、建议跑一次 `scripts/benchmark.sh` 或直接调用

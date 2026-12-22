@@ -2,7 +2,6 @@ package io.kbrag.app.index;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import io.kbrag.app.config.AsyncConfig;
 import io.kbrag.app.kb.KnowledgeBaseService;
 import io.kbrag.common.api.ErrorCode;
 import io.kbrag.common.exception.BizException;
@@ -38,16 +37,18 @@ import io.kbrag.domain.service.VersionFingerprintFactory;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * Indexing pipeline: parse, describe images, clean, split, persist, index and activate.
@@ -101,6 +102,7 @@ public class IndexPipelineService {
     private final ChunkEmbedder chunkEmbedder;
     private final ChunkSplitter chunkSplitter;
     private final IndexTaskLifecycle taskLifecycle;
+    private final IndexTaskDispatcher taskDispatcher;
     private final VisionProvider visionProvider;
     private final ChunkIndexWriter chunkIndexWriter;
     private final MultimodalIndexManager multimodalIndexManager;
@@ -118,9 +120,8 @@ public class IndexPipelineService {
      *
      * @param versionId document version business id
      */
-    @Async(AsyncConfig.INDEX_EXECUTOR)
     public void submit(String versionId) {
-        execute(versionId, DocumentVersionPlanner.Reuse.none());
+        submit(versionId, DocumentVersionPlanner.Reuse.none());
     }
 
     /**
@@ -129,9 +130,8 @@ public class IndexPipelineService {
      * @param versionId document version business id
      * @param reuse     artifacts the version may take over
      */
-    @Async(AsyncConfig.INDEX_EXECUTOR)
     public void submit(String versionId, DocumentVersionPlanner.Reuse reuse) {
-        execute(versionId, reuse);
+        taskDispatcher.dispatch(versionId, () -> execute(versionId, reuse));
     }
 
     /**
@@ -139,9 +139,8 @@ public class IndexPipelineService {
      *
      * @param versionId document version business id
      */
-    @Async(AsyncConfig.INDEX_EXECUTOR)
     public void submitRestore(String versionId) {
-        restore(versionId);
+        taskDispatcher.dispatch(versionId, () -> restore(versionId));
     }
 
     /**
@@ -149,9 +148,8 @@ public class IndexPipelineService {
      *
      * @param versionId document version business id
      */
-    @Async(AsyncConfig.INDEX_EXECUTOR)
     public void submitRebuild(String versionId) {
-        rebuild(versionId);
+        taskDispatcher.dispatch(versionId, () -> rebuild(versionId));
     }
 
     /**
@@ -159,9 +157,8 @@ public class IndexPipelineService {
      *
      * @param versionId document version business id
      */
-    @Async(AsyncConfig.INDEX_EXECUTOR)
     public void submitConfirm(String versionId) {
-        confirm(versionId);
+        taskDispatcher.dispatch(versionId, () -> confirm(versionId));
     }
 
     /**
@@ -322,13 +319,8 @@ public class IndexPipelineService {
             StagedContent staged = prepare(document, version, config, null, task, true);
             updateProcessStatus(document, ProcessStatus.INDEXING, null);
 
-            List<String> obsolete = chunkMapper.selectList(new LambdaQueryWrapper<Chunk>()
-                            .eq(Chunk::getDocumentVersionId, versionId))
-                    .stream().map(Chunk::getChunkId).toList();
-
-            List<Chunk> chunks = split(document, version, staged, config, task);
-            index(document, version, chunks, config, task);
-            removeObsolete(document.getKbId(), versionId, obsolete);
+            int newChunks = replaceGeneration(document, version, config, task,
+                    () -> split(document, version, staged, config, task));
 
             if (activate) {
                 activationHandler.activateAndFollowUp(document, version);
@@ -340,8 +332,8 @@ public class IndexPipelineService {
                         .eq(Document::getDocId, document.getDocId()));
             }
             taskLifecycle.complete(task);
-            log.info("rebuild finished, docId={}, versionId={}, newChunks={}, removedChunks={}, activated={}",
-                    document.getDocId(), versionId, chunks.size(), obsolete.size(), activate);
+            log.info("rebuild finished, docId={}, versionId={}, newChunks={}, activated={}",
+                    document.getDocId(), versionId, newChunks, activate);
         } catch (Exception e) {
             fail(document, version, task, ProcessStatus.INDEX_FAILED, e.getMessage());
             log.error("rebuild failed, errorCode={}, docId={}, versionId={}",
@@ -384,10 +376,7 @@ public class IndexPipelineService {
     private boolean indexReusedChunks(Document document, DocumentVersion version, KbIndexConfig config,
                                       DocumentVersionPlanner.Reuse reuse, KbTask task) {
         updateProcessStatus(document, ProcessStatus.INDEXING, null);
-        deleteExistingChunks(document.getKbId(), version.getVersionId());
-        List<Chunk> copied = versionArtifactReuser.copyChunks(document, version, reuse.sourceVersionId(),
-                embeddingProvider.isConfigured());
-        if (CollectionUtils.isEmpty(copied)) {
+        if (!versionArtifactReuser.hasChunks(reuse.sourceVersionId())) {
             log.info("chunk reuse source carries nothing, falling back to a full build, "
                     + "versionId={}, sourceVersionId={}", version.getVersionId(), reuse.sourceVersionId());
             return false;
@@ -397,8 +386,12 @@ public class IndexPipelineService {
         version.setChunkFingerprint(fingerprintFactory.chunkFingerprint(config));
         version.setEmbeddingVersion(embeddingProvider.model());
         documentVersionMapper.updateById(version);
-        taskLifecycle.progress(task, PROGRESS_CHUNKED);
-        index(document, version, copied, config, task);
+        replaceGeneration(document, version, config, task, () -> {
+            List<Chunk> copied = versionArtifactReuser.copyChunks(document, version, reuse.sourceVersionId(),
+                    embeddingProvider.isConfigured());
+            taskLifecycle.progress(task, PROGRESS_CHUNKED);
+            return copied;
+        });
         activationHandler.activateAndFollowUp(document, version);
         taskLifecycle.complete(task);
         return true;
@@ -560,9 +553,8 @@ public class IndexPipelineService {
     private void indexStaged(Document document, DocumentVersion version, KbIndexConfig config,
                              StagedContent staged, KbTask task) {
         updateProcessStatus(document, ProcessStatus.INDEXING, null);
-        deleteExistingChunks(document.getKbId(), version.getVersionId());
-        List<Chunk> chunks = split(document, version, staged, config, task);
-        index(document, version, chunks, config, task);
+        replaceGeneration(document, version, config, task,
+                () -> split(document, version, staged, config, task));
         activationHandler.activateAndFollowUp(document, version);
         taskLifecycle.complete(task);
     }
@@ -750,14 +742,51 @@ public class IndexPipelineService {
     }
 
     /**
-     * Removes the chunks of a version from MySQL and from every engine, making a rerun idempotent.
+     * 为一个版本写入新一代分片，成功后再删除旧的一代。
      *
-     * @param kbId      knowledge base business id
-     * @param versionId document version business id
+     * <p>先写后删：重跑的往往是正在提供服务的版本，先删会让文档在整个嵌入期间搜不到，嵌入失败时更是直接
+     * 清空。中途失败则撤回新写入的分片，否则两代分片会同时留在同一个版本里。
+     *
+     * @param document document record
+     * @param version  version being built
+     * @param config   knowledge base index configuration
+     * @param task     running task
+     * @param producer 产出并落库新一代分片
+     * @return 新一代中进入索引的分片数
      */
-    private void deleteExistingChunks(String kbId, String versionId) {
-        knowledgeBaseService.removeChunks(kbId,
-                new LambdaQueryWrapper<Chunk>().eq(Chunk::getDocumentVersionId, versionId));
+    private int replaceGeneration(Document document, DocumentVersion version, KbIndexConfig config,
+                                  KbTask task, Supplier<List<Chunk>> producer) {
+        List<String> obsolete = chunkIdsOf(version.getVersionId());
+        List<Chunk> chunks;
+        try {
+            chunks = producer.get();
+            index(document, version, chunks, config, task);
+        } catch (RuntimeException e) {
+            withdrawIncompleteGeneration(document, version, obsolete, e);
+            throw e;
+        }
+        removeObsolete(document.getKbId(), version.getVersionId(), obsolete);
+        return chunks.size();
+    }
+
+    /** 撤回失败时只记录日志，保证上抛的是导致索引失败的原始异常。 */
+    private void withdrawIncompleteGeneration(Document document, DocumentVersion version,
+                                              List<String> previous, RuntimeException cause) {
+        try {
+            Set<String> retained = new HashSet<>(previous);
+            removeObsolete(document.getKbId(), version.getVersionId(), chunkIdsOf(version.getVersionId())
+                    .stream().filter(chunkId -> !retained.contains(chunkId)).toList());
+        } catch (RuntimeException e) {
+            cause.addSuppressed(e);
+            log.error("incomplete chunk generation could not be withdrawn, errorCode={}, versionId={}",
+                    ErrorCode.INTERNAL_ERROR, version.getVersionId(), e);
+        }
+    }
+
+    private List<String> chunkIdsOf(String versionId) {
+        return chunkMapper.selectList(new LambdaQueryWrapper<Chunk>()
+                        .eq(Chunk::getDocumentVersionId, versionId))
+                .stream().map(Chunk::getChunkId).toList();
     }
 
     /**
@@ -787,8 +816,11 @@ public class IndexPipelineService {
                       ProcessStatus status, String reason) {
         String safeReason = IndexTaskLifecycle.truncateReason(reason);
         updateProcessStatus(document, status, safeReason);
-        version.setStatus(DocumentVersionStatus.BUILD_FAILED);
-        documentVersionMapper.updateById(version);
+        // 重跑当前版本失败时旧分片仍在提供服务，版本依然有效；失败由文档状态体现。
+        if (!version.getVersionId().equals(document.getCurrentVersionId())) {
+            version.setStatus(DocumentVersionStatus.BUILD_FAILED);
+            documentVersionMapper.updateById(version);
+        }
         taskLifecycle.fail(task, safeReason);
     }
 

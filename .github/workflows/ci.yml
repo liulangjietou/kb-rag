@@ -43,6 +43,53 @@ jobs:
           path: kb-rag-server/**/target/surefire-reports/**
           retention-days: 7
 
+  # The adapters speak each engine's REST protocol, so a wrong endpoint or a renamed field compiles and passes
+  # every mocked test. These run against the exact image versions the compose files deploy.
+  search-engines:
+    name: Search engines / Elasticsearch + Qdrant
+    runs-on: ubuntu-latest
+    services:
+      qdrant:
+        image: qdrant/qdrant:v1.18.3
+        ports:
+          - 6333:6333
+      elasticsearch:
+        image: docker.elastic.co/elasticsearch/elasticsearch:8.11.4
+        env:
+          discovery.type: single-node
+          xpack.security.enabled: "false"
+          ES_JAVA_OPTS: -Xms512m -Xmx512m
+        ports:
+          - 9200:9200
+    defaults:
+      run:
+        working-directory: kb-rag-server
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: "kb-rag-server/**/pom.xml"
+
+      - name: Wait for the engines
+        run: |
+          for url in http://127.0.0.1:6333/healthz http://127.0.0.1:9200/_cluster/health; do
+            curl --silent --fail --output /dev/null --retry 60 --retry-delay 2 --retry-all-errors "$url"
+          done
+
+      - name: Run adapter tests
+        env:
+          QDRANT_IT: "true"
+          ES_IT: "true"
+        run: >
+          mvn -B -ntp test -pl kb-infrastructure -am
+          -Dtest='QdrantVectorStoreIT,EsSearchStoreIT' -Dsurefire.failIfNoSpecifiedTests=false
+
   parser:
     name: Parser / Python 3.11
     runs-on: ubuntu-latest

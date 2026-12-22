@@ -81,6 +81,8 @@ public interface FulltextStore { /* upsert/delete/searchBm25(alias, text, filter
 
 零 Key 判定：EmbeddingProvider 未配置 → ModelStatus.embeddingConfigured=false → 索引管线跳过嵌入（chunk.embedding_status=SKIPPED），检索走 BM25 单路并返回 degraded=[vector_route_unavailable]。
 
+> **运行期故障同样降级（2026-12-22 修复）**：已配置嵌入模型但调用失败或超时，检索退回 BM25 并返回 `vector_route_unavailable`；向量引擎故障同此处理。BM25 引擎故障时保留向量路，返回 `bm25_route_unavailable`。所有可用的召回路都失败时仍然报错，额度耗尽（`QUOTA_EXCEEDED`）不降级，离线评测与发布门禁也不降级，以免用残缺的召回得出结论。
+
 索引管线（M1 固定参数）：上传→MinIO→建 doc+version(1.0,BUILDING)→异步任务：调 parser→按长度切分（默认 600 token 估算/重叠 100，token 估算=中文字符×1+其他按 4 字符 1 token 的简化实现，出 TokenEstimator 接口）→写 t_kb_chunk（含 chunk_text_hash=归一化正文 SHA-256）→写 ES（+有 Key 时嵌入→写向量索引，t_kb_chunk_index_sync 按物理索引登记）→version 置 READY→ACTIVE、doc 置 INDEXED。失败置对应状态+fail_reason，可重试（幂等：按 version 重建先删旧 chunk）。
 
 ## 5. REST API（管理台内部 API，M1；对外 API Key 网关是 M4c）

@@ -351,6 +351,7 @@ export const DEGRADED_REASON_LABELS: Record<string, string> = {
   query_rewrite_unavailable: '未配置对话模型，查询改写未启用',
   rerank_unavailable: '未配置重排模型，重排序未启用',
   vector_route_unavailable: '向量检索不可用，已降级为 BM25 单路检索',
+  bm25_route_unavailable: '全文检索不可用，已降级为其余召回路',
   query_rewrite_timeout: '查询改写超时或失败，已使用原始查询检索',
   rerank_timeout: '重排序超时，已使用融合排序结果',
   rerank_error: '重排序服务异常，已使用融合排序结果',

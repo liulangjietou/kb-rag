@@ -116,6 +116,23 @@ public class ChunkIndexWriter {
     }
 
     /**
+     * 把文档标签同步到在线索引。
+     *
+     * <p>不广播到发布快照：标签属于内容组织而不是质量止血，快照保持发布时的过滤语义。
+     *
+     * @param kbId     knowledge base business id
+     * @param chunkIds chunk ids to update, ignored when empty
+     * @param tagIds   新的标签集合，空集合表示清空
+     */
+    public void syncTagIds(String kbId, List<String> chunkIds, List<String> tagIds) {
+        for (int start = 0; start < chunkIds.size(); start += WRITE_BATCH_SIZE) {
+            indexAliasManager.updateTagIdsEverywhere(kbId,
+                    chunkIds.subList(start, Math.min(chunkIds.size(), start + WRITE_BATCH_SIZE)), tagIds);
+        }
+        log.info("chunk tags synced, kbId={}, chunks={}, tags={}", kbId, chunkIds.size(), tagIds.size());
+    }
+
+    /**
      * Builds the engine side projection of a chunk.
      *
      * <p>Only the fixed subset of {@code metadata} declared in {@link ChunkMetadataKeys} crosses over;

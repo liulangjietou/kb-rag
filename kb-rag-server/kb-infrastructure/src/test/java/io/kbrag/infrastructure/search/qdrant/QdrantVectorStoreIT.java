@@ -23,8 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Contract test of {@link QdrantVectorStore} against a real Qdrant.
  *
- * <p>Disabled unless {@code QDRANT_IT=true} is set, so an ordinary build and CI never depend on an
- * external service. Point it at a throwaway instance - every test drops the collections it creates:
+ * <p>Disabled unless {@code QDRANT_IT=true} is set, so an ordinary build never depends on an
+ * external service; the CI job "Search engines" starts one and runs it on every pull request. Point it at a throwaway instance - every test drops the collections it creates:
  *
  * <pre>
  *   docker run -d --name qdrant-it -p 6333:6333 qdrant/qdrant:v1.18.3
@@ -147,7 +147,8 @@ class QdrantVectorStoreIT {
         store.ensureIndex(spec());
         store.upsert(ALIAS, List.of(record("ck_1", VERSION_A, true, new float[]{1, 0, 0, 0})));
 
-        store.updateEnabled(ALIAS, List.of("ck_1"), false);
+        // 开关会广播到不含该分片的集合，混入不存在的 id 不能让整个请求失败
+        store.updateEnabled(ALIAS, List.of("ck_missing", "ck_1"), false);
         assertTrue(store.search(ALIAS, query(new float[]{1, 0, 0, 0}, filter(true, null, null))).isEmpty(),
                 "关闭后不应再被 enabledOnly 检索命中");
 
@@ -156,6 +157,20 @@ class QdrantVectorStoreIT {
         assertEquals(1, hits.size());
         // 向量若被擦除，分数就不会仍是完全匹配 —— set payload 只改字段、不触碰向量
         assertEquals(EXACT_MATCH_SCORE, hits.get(0).getScore(), SCORE_TOLERANCE);
+    }
+
+    @Test
+    @DisplayName("updateTagIds 只改标签，清空后不再被标签过滤命中")
+    void updateTagIdsReplacesAndClearsTheTags() {
+        store.ensureIndex(spec());
+        store.upsert(ALIAS, List.of(chatRecord("ck_a", List.of("t1"), "alice", 100L)));
+
+        store.updateTagIds(ALIAS, List.of("ck_missing", "ck_a"), List.of("t2"));
+        assertEquals(List.of("ck_a"), searchIds(MetadataFilter.builder().tagIds(List.of("t2")).build()));
+        assertEquals(List.of("ck_a"), searchIds(MetadataFilter.builder().sender("alice").build()));
+
+        store.updateTagIds(ALIAS, List.of("ck_a"), List.of());
+        assertEquals(List.of(), searchIds(MetadataFilter.builder().tagIds(List.of("t1", "t2")).build()));
     }
 
     @Test

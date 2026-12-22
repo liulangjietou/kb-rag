@@ -7,7 +7,6 @@ import io.kbrag.domain.mapper.MemoryNodeMapper;
 import io.kbrag.domain.port.MemoryStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -41,27 +40,45 @@ public class MemoryRetentionService {
         }
     }
 
-    /** 清理单批已过期记忆节点并同步删除检索引擎副本。 */
+    /**
+     * 清理全部已过期的记忆节点。
+     *
+     * <p>先删引擎、再删 MySQL：引擎删除失败时保留 MySQL 行，下一次清理还能找到它重试；反过来做，引擎里的
+     * 副本就再也没有线索可以清掉。按主键翻页而不是反复取第一批，删不掉的行才不会挡住后面的。
+     *
+     * @param now 过期判定时刻
+     * @return 实际删除的节点数
+     */
     public int cleanupExpired(LocalDateTime now) {
-        List<MemoryNode> expired = memoryNodeMapper.selectList(new LambdaQueryWrapper<MemoryNode>()
-                .isNotNull(MemoryNode::getExpireAt)
-                .le(MemoryNode::getExpireAt, now)
-                .orderByAsc(MemoryNode::getExpireAt)
-                .last("limit " + CLEANUP_BATCH_SIZE));
-        if (CollectionUtils.isEmpty(expired)) {
-            return 0;
-        }
         int deleted = 0;
-        for (MemoryNode node : expired) {
-            memoryNodeMapper.deleteById(node.getId());
-            try {
-                memoryStore.delete(node.getNodeId());
-            } catch (Exception e) {
-                log.error("expired memory store delete failed, errorCode={}, nodeId={}",
-                        ErrorCode.INTERNAL_ERROR, node.getNodeId(), e);
+        long cursor = 0L;
+        List<MemoryNode> batch;
+        do {
+            batch = memoryNodeMapper.selectList(new LambdaQueryWrapper<MemoryNode>()
+                    .gt(MemoryNode::getId, cursor)
+                    .isNotNull(MemoryNode::getExpireAt)
+                    .le(MemoryNode::getExpireAt, now)
+                    .orderByAsc(MemoryNode::getId)
+                    .last("limit " + CLEANUP_BATCH_SIZE));
+            for (MemoryNode node : batch) {
+                cursor = node.getId();
+                if (remove(node)) {
+                    deleted++;
+                }
             }
-            deleted++;
-        }
+        } while (batch.size() == CLEANUP_BATCH_SIZE);
         return deleted;
+    }
+
+    private boolean remove(MemoryNode node) {
+        try {
+            memoryStore.delete(node.getNodeId());
+        } catch (Exception e) {
+            log.error("expired memory store delete failed, errorCode={}, nodeId={}",
+                    ErrorCode.INTERNAL_ERROR, node.getNodeId(), e);
+            return false;
+        }
+        memoryNodeMapper.deleteById(node.getId());
+        return true;
     }
 }

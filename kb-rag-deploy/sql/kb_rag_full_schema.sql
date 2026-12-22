@@ -1,21 +1,21 @@
 -- ============================================================================
 -- kb-rag 全量建表语句（含 RBAC 权限码 / 内置角色 / 默认租户种子数据）
 --
--- 生成方式：把 main 分支（86bd9ae）db/migration 下的 V1~V25 全部 25 个 Flyway
+-- 生成方式：把 db/migration 下的 V1~V37 全部 37 个 Flyway
 --           迁移脚本，按版本号顺序在一个全新空库上完整执行一遍，再用
 --           mysqldump --no-data 导出最终结构。不是手工拼接迁移脚本，也不是
 --           从开发库导出，因此不含任何开发数据留下的痕迹（AUTO_INCREMENT
 --           起始值已归零，租户克隆出来的角色实例不会混进种子数据）。
--- 数据库：MySQL 8.0.36，utf8mb4 / utf8mb4_general_ci，共 48 张表
+-- 数据库：MySQL 8.0.36，utf8mb4 / utf8mb4_general_ci，共 60 张表
 --
 -- 用途说明：本文件是「结构快照存档」，不是新的 Flyway 迁移脚本，不要放进
 --           kb-rag-server/kb-api/src/main/resources/db/migration/。
 --           全新环境的正确建库方式仍然是启动 kb-rag-server，由 Flyway 按
---           V1~V25 顺序自动建表（application.yml 中 flyway.enabled: true）。
+--           V1~V37 顺序自动建表（application.yml 中 flyway.enabled: true）。
 --           本文件适用于：查阅表结构、离线环境手工建库、结构评审与比对。
 --
 -- 关于"菜单数据"：项目没有独立的菜单表。RBAC 采用"权限码 + 模块分组"模型
---           （t_kb_permission，21 个权限码分 7 个模块），前端菜单与路由按权限码
+--           （t_kb_permission，22 个权限码分 7 个模块），前端菜单与路由按权限码
 --           控制显隐，因此文件末尾的权限码目录就是完整的菜单数据。
 --
 -- 种子数据按依赖顺序排列：t_kb_tenant 必须在 t_kb_role 之前，因为角色行的
@@ -26,7 +26,7 @@ SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
 -- ============================================================================
--- 一、表结构（48 张）
+-- 一、表结构（60 张）
 -- ============================================================================
 
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -35,7 +35,7 @@ CREATE TABLE `t_kb_admin_user` (
   `id` bigint NOT NULL AUTO_INCREMENT COMMENT '自增主键',
   `user_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '控制台对外暴露的业务标识',
   `tenant_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'tnt_default0000000' COMMENT '所属租户业务标识',
-  `username` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '登录名',
+  `username` varchar(254) COLLATE utf8mb4_general_ci NOT NULL COMMENT '全局唯一登录名；本地注册账号使用完整邮箱',
   `display_name` varchar(128) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '展示名，域账号首次登录时取登录名兜底',
   `email` varchar(256) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '邮箱，仅作展示与联系用途',
   `source` varchar(16) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'LOCAL' COMMENT '账号来源：LOCAL 本地建号 / LDAP 域账号 / OIDC / SAML / CAS 单点登录建号',
@@ -205,7 +205,7 @@ CREATE TABLE `t_kb_auth_session` (
 CREATE TABLE `t_kb_auth_token` (
   `id` bigint NOT NULL AUTO_INCREMENT COMMENT '自增主键',
   `token_hash` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '不透明 bearer 令牌的 SHA-256 摘要，也是唯一的存储形式',
-  `username` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '会话所属的控制台账号',
+  `username` varchar(254) COLLATE utf8mb4_general_ci NOT NULL COMMENT '会话所属的控制台账号',
   `expires_at` datetime NOT NULL COMMENT '绝对过期时刻，等于签发时间加上配置的 TTL',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
@@ -270,6 +270,68 @@ CREATE TABLE `t_kb_chunk_index_sync` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `t_kb_conversation` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `conversation_id` varchar(64) COLLATE utf8mb4_bin NOT NULL,
+  `tenant_id` varchar(64) COLLATE utf8mb4_bin NOT NULL,
+  `user_id` varchar(64) COLLATE utf8mb4_bin NOT NULL,
+  `app_id` varchar(64) COLLATE utf8mb4_bin NOT NULL,
+  `title` varchar(120) COLLATE utf8mb4_bin NOT NULL,
+  `last_turn` int NOT NULL DEFAULT '0',
+  `active_run_id` varchar(64) COLLATE utf8mb4_bin DEFAULT NULL,
+  `last_activity_at` datetime(6) NOT NULL,
+  `created_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `updated_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  `lock_version` int NOT NULL DEFAULT '0',
+  `deleted` tinyint NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_conversation` (`conversation_id`),
+  KEY `idx_owner_activity` (`tenant_id`,`user_id`,`app_id`,`deleted`,`last_activity_at`,`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='员工私有会话';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `t_kb_conversation_run` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `run_id` varchar(64) COLLATE utf8mb4_bin NOT NULL,
+  `conversation_id` varchar(64) COLLATE utf8mb4_bin NOT NULL,
+  `tenant_id` varchar(64) COLLATE utf8mb4_bin NOT NULL,
+  `user_id` varchar(64) COLLATE utf8mb4_bin NOT NULL,
+  `app_id` varchar(64) COLLATE utf8mb4_bin NOT NULL,
+  `client_request_id` varchar(128) COLLATE utf8mb4_bin NOT NULL,
+  `payload_hash` char(64) COLLATE utf8mb4_bin NOT NULL,
+  `turn_no` int NOT NULL,
+  `question` longtext COLLATE utf8mb4_bin NOT NULL,
+  `answer` longtext COLLATE utf8mb4_bin NOT NULL,
+  `references_json` longtext COLLATE utf8mb4_bin NOT NULL COMMENT '经权限裁剪的引用，不保存预签 URL',
+  `read_semantics_json` longtext COLLATE utf8mb4_bin NOT NULL COMMENT '实际读取语义与降级信息',
+  `target_json` longtext COLLATE utf8mb4_bin NOT NULL COMMENT '服务端接受时捕获的配置，禁止直接返回客户端',
+  `status` varchar(20) COLLATE utf8mb4_bin NOT NULL,
+  `stage` varchar(20) COLLATE utf8mb4_bin NOT NULL,
+  `worker_id` varchar(64) COLLATE utf8mb4_bin DEFAULT NULL,
+  `checkpoint_seq` bigint NOT NULL DEFAULT '0',
+  `degraded` tinyint NOT NULL DEFAULT '0',
+  `error_code` varchar(64) COLLATE utf8mb4_bin DEFAULT NULL,
+  `error_message` varchar(255) COLLATE utf8mb4_bin DEFAULT NULL,
+  `started_at` datetime(6) DEFAULT NULL,
+  `finished_at` datetime(6) DEFAULT NULL,
+  `created_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `updated_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  `lock_version` int NOT NULL DEFAULT '0',
+  `deleted` tinyint NOT NULL DEFAULT '0',
+  `feedback_verdict` varchar(16) COLLATE utf8mb4_bin DEFAULT NULL COMMENT '用户对本轮完整回答的最新评价',
+  `feedback_note` varchar(512) COLLATE utf8mb4_bin DEFAULT NULL COMMENT '用户主动填写的问题说明',
+  `feedback_updated_at` datetime(3) DEFAULT NULL COMMENT '最近一次反馈更新时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_run` (`run_id`),
+  UNIQUE KEY `uk_request` (`conversation_id`,`client_request_id`),
+  UNIQUE KEY `uk_turn` (`conversation_id`,`turn_no`),
+  KEY `idx_stale` (`status`,`updated_at`),
+  KEY `idx_owner` (`tenant_id`,`user_id`,`app_id`,`conversation_id`,`deleted`,`turn_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='员工问答运行与持久消息';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `t_kb_doc_acl` (
   `id` bigint NOT NULL AUTO_INCREMENT COMMENT '自增主键',
   `document_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '文档业务标识，引用 t_kb_document.doc_id',
@@ -303,6 +365,7 @@ CREATE TABLE `t_kb_document` (
   `config_stale` tinyint NOT NULL DEFAULT '0' COMMENT '生效版本使用了旧配置时置 1',
   `fail_reason` varchar(1024) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '归类后的失败原因',
   `source_key` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '逻辑来源标识，聊天导入为 chat:{session_id}，普通上传为 null',
+  `tag_ids` json DEFAULT NULL COMMENT '文档标签 ID 列表',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `lock_version` int NOT NULL DEFAULT '0' COMMENT '乐观锁版本号',
@@ -348,6 +411,45 @@ CREATE TABLE `t_kb_document_version` (
   KEY `idx_status` (`status`),
   KEY `idx_content_hash` (`content_hash`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='文档版本';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `t_kb_email_identity_claim` (
+  `normalized_email` varchar(254) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'trim + lower-case 后的邮箱身份',
+  `owner_user_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '持有该身份的用户业务标识；逻辑删除不释放',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '首次声明时间',
+  PRIMARY KEY (`normalized_email`),
+  KEY `idx_owner_user` (`owner_user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='用户名邮箱与联系邮箱共用的全局身份声明';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `t_kb_email_verification` (
+  `id` bigint NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  `verification_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '验证流程业务标识',
+  `email` varchar(254) COLLATE utf8mb4_general_ci NOT NULL COMMENT '标准化邮箱，大小写不敏感且全局唯一',
+  `code_hmac` char(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '验证码 HMAC-SHA256，验证结束后清除',
+  `code_delivery_status` varchar(16) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'ISSUING/DELIVERED/NONE；只有已交付验证码可校验',
+  `status` varchar(16) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'ISSUED/VERIFIED/CONSUMED/INVALIDATED',
+  `attempts_remaining` int NOT NULL COMMENT '剩余验证码校验次数',
+  `expires_at` datetime NOT NULL COMMENT '验证码绝对失效时间',
+  `resend_available_at` datetime NOT NULL COMMENT '允许再次发送的最早时间',
+  `ticket_hash` char(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '一次性注册票据 SHA-256 摘要',
+  `ticket_expires_at` datetime DEFAULT NULL COMMENT '注册票据绝对失效时间',
+  `verified_at` datetime DEFAULT NULL COMMENT '验证码校验通过时间',
+  `consumed_at` datetime DEFAULT NULL COMMENT '注册票据消费时间',
+  `request_ip_hash` char(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '来源 IP 的带密钥哈希，绝不存 IP 明文',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `lock_version` int NOT NULL DEFAULT '0' COMMENT '乐观锁版本号',
+  `deleted` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除标记，1 表示已删除',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_verification_id` (`verification_id`),
+  UNIQUE KEY `uk_email` (`email`),
+  UNIQUE KEY `uk_ticket_hash` (`ticket_hash`),
+  KEY `idx_status_expires` (`status`,`expires_at`),
+  KEY `idx_request_ip_updated` (`request_ip_hash`,`updated_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='邮箱注册验证码与一次性票据状态';
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
@@ -464,6 +566,7 @@ CREATE TABLE `t_kb_eval_run` (
   `answer_judge_model` varchar(128) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '最终答案评判模型，未开启答案评测时为 null',
   `answer_judge_prompt_version` varchar(32) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '最终答案评分提示词版本',
   `answer_metrics` json DEFAULT NULL COMMENT '最终答案质量聚合指标',
+  `case_inputs` mediumtext COLLATE utf8mb4_general_ci COMMENT '提交时一致读取的用例输入快照，旧运行保持空值',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_run_id` (`run_id`),
   KEY `idx_dataset_id` (`dataset_id`),
@@ -484,7 +587,7 @@ CREATE TABLE `t_kb_ext_source` (
   `bucket` varchar(128) COLLATE utf8mb4_general_ci NOT NULL COMMENT '扫描所列举的桶名',
   `prefix` varchar(512) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '可选的 key 前缀，用于收窄扫描范围',
   `access_key` varchar(256) COLLATE utf8mb4_general_ci NOT NULL COMMENT '桶凭据的 access key',
-  `secret_key` varchar(512) COLLATE utf8mb4_general_ci NOT NULL COMMENT '桶凭据的 secret key，接口永不回传',
+  `secret_key` varchar(2048) COLLATE utf8mb4_general_ci NOT NULL COMMENT '私有凭据，enc:v1: 开头为密文，接口永不回传',
   `sync_enabled` tinyint NOT NULL DEFAULT '1' COMMENT '置 1 时该数据源纳入定时同步任务',
   `last_sync_at` datetime DEFAULT NULL COMMENT '最近一次同步尝试的执行时间',
   `last_sync_status` varchar(16) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '最近一次同步结果：SUCCESS 全部成功 / PARTIAL 部分成功 / FAILED 失败',
@@ -493,6 +596,8 @@ CREATE TABLE `t_kb_ext_source` (
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `lock_version` int NOT NULL DEFAULT '0' COMMENT '乐观锁版本号',
   `deleted` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除标记，1 表示已删除',
+  `last_success_at` datetime DEFAULT NULL COMMENT '最近完整同步成功时间',
+  `last_content_change_at` datetime DEFAULT NULL COMMENT '最近实际接入新内容时间',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_source_id` (`source_id`),
   UNIQUE KEY `uk_kb_name` (`kb_id`,`name`),
@@ -621,7 +726,7 @@ CREATE TABLE `t_kb_knowledge_base` (
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `t_kb_login_audit` (
   `id` bigint NOT NULL AUTO_INCREMENT COMMENT '自增主键',
-  `username` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '提交的用户名，账号不存在时也照样记录',
+  `username` varchar(254) COLLATE utf8mb4_general_ci NOT NULL COMMENT '提交的登录名，账号不存在时也照样记录',
   `ip` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '来源地址',
   `success` tinyint NOT NULL DEFAULT '0' COMMENT '本次登录是否成功，1 成功',
   `reason` varchar(32) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '结果原因：SUCCESS/USER_NOT_FOUND/BAD_PASSWORD/ACCOUNT_LOCKED',
@@ -634,6 +739,29 @@ CREATE TABLE `t_kb_login_audit` (
   KEY `idx_username_created` (`username`,`created_at`),
   KEY `idx_ip_created` (`ip`,`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='控制台登录审计，同时是暴力破解计数的数据来源';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `t_kb_mail_outbox` (
+  `id` bigint NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  `outbox_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '发件任务业务标识',
+  `recipient` varchar(254) COLLATE utf8mb4_general_ci NOT NULL COMMENT '收件邮箱',
+  `subject` varchar(256) COLLATE utf8mb4_general_ci NOT NULL COMMENT '邮件主题',
+  `body` text COLLATE utf8mb4_general_ci NOT NULL COMMENT '纯文本正文，禁止写入验证码、票据或密码',
+  `status` varchar(16) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'PENDING/SENT/FAILED',
+  `retry_count` int NOT NULL DEFAULT '0' COMMENT '已经失败的发送次数',
+  `next_retry_at` datetime DEFAULT NULL COMMENT '下一次允许重试时间，为空表示不再自动重试',
+  `last_error` varchar(1000) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '已截断、已脱敏的最近一次错误摘要',
+  `sent_at` datetime DEFAULT NULL COMMENT 'SMTP 服务接受邮件的时间',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `lock_version` int NOT NULL DEFAULT '0' COMMENT '乐观锁版本号',
+  `deleted` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除标记，1 表示已删除',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_outbox_id` (`outbox_id`),
+  KEY `idx_status_retry` (`status`,`next_retry_at`,`retry_count`),
+  KEY `idx_recipient_created` (`recipient`,`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='非凭据通知邮件可靠发件箱';
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
@@ -832,7 +960,7 @@ CREATE TABLE `t_kb_operation_audit` (
   `audit_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '审计记录业务标识',
   `tenant_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '操作者所属租户业务标识',
   `user_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '操作者用户业务标识',
-  `username` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '操作者登录名，冗余存储使记录在账号删除后仍可读',
+  `username` varchar(254) COLLATE utf8mb4_general_ci NOT NULL COMMENT '操作者登录名，冗余存储使记录在账号删除后仍可读',
   `module` varchar(32) COLLATE utf8mb4_general_ci NOT NULL COMMENT '操作所属模块，如 KB / DOCUMENT / USER',
   `action` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '动作标识，如 CREATE / UPDATE / DELETE / RELEASE',
   `target_type` varchar(32) COLLATE utf8mb4_general_ci NOT NULL COMMENT '操作对象类型，如 KNOWLEDGE_BASE / DOCUMENT / ROLE',
@@ -869,6 +997,129 @@ CREATE TABLE `t_kb_permission` (
   UNIQUE KEY `uk_code` (`code`),
   KEY `idx_module` (`module`,`sort_order`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='权限码目录，管理台角色配置面板的数据源';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `t_kb_quality_issue` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `issue_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL,
+  `kb_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL,
+  `source_type` varchar(16) COLLATE utf8mb4_general_ci NOT NULL,
+  `source_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL,
+  `source_doc_id` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `protected_doc_ids` mediumtext COLLATE utf8mb4_general_ci,
+  `summary` varchar(1024) COLLATE utf8mb4_general_ci NOT NULL,
+  `status` varchar(32) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'NEW',
+  `owner_user_id` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `owner_name` varchar(128) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `reason` varchar(32) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `dataset_id` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `case_id` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `expected_case_input` mediumtext COLLATE utf8mb4_general_ci,
+  `affected_app_version_id` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `verified_run_id` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `verified_app_version_id` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `resolved_at` datetime(6) DEFAULT NULL,
+  `created_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `updated_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `lock_version` int NOT NULL DEFAULT '0',
+  `deleted` tinyint NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_quality_issue_id` (`issue_id`),
+  UNIQUE KEY `uk_quality_issue_source` (`kb_id`,`source_type`,`source_id`),
+  KEY `idx_quality_issue_status` (`kb_id`,`status`,`id`),
+  KEY `idx_quality_issue_owner` (`kb_id`,`owner_user_id`,`id`),
+  KEY `idx_quality_issue_dataset` (`dataset_id`,`deleted`),
+  KEY `idx_quality_issue_case` (`case_id`,`deleted`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='知识质量问题及已确认纠正用例';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `t_kb_quality_issue_record` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `issue_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL,
+  `actor_user_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL,
+  `actor_name` varchar(128) COLLATE utf8mb4_general_ci NOT NULL,
+  `action` varchar(32) COLLATE utf8mb4_general_ci NOT NULL,
+  `note` varchar(2048) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `case_id` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `run_id` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `created_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `updated_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `lock_version` int NOT NULL DEFAULT '0',
+  `deleted` tinyint NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_quality_issue_record` (`issue_id`,`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='知识质量问题处理记录';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `t_kb_registration_application` (
+  `id` bigint NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  `application_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '注册申请业务标识',
+  `email` varchar(254) COLLATE utf8mb4_general_ci NOT NULL COMMENT '已验证的标准化登录邮箱',
+  `submission_id` char(36) COLLATE utf8mb4_general_ci NOT NULL COMMENT '客户端一次提交幂等标识',
+  `submission_ticket_hash` char(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '绑定幂等重试的高熵票据 SHA-256',
+  `display_name` varchar(128) COLLATE utf8mb4_general_ci NOT NULL COMMENT '申请人展示名',
+  `team_name` varchar(128) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '申请人所属团队',
+  `password_hash` varchar(128) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'BCrypt 摘要，审核完成后清除',
+  `application_note` varchar(1000) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '用途说明',
+  `status` varchar(16) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'PENDING/APPROVED/REJECTED',
+  `email_verified_at` datetime NOT NULL COMMENT '邮箱验证码校验通过时间',
+  `reviewed_by` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '审核人用户业务标识',
+  `reviewed_at` datetime DEFAULT NULL COMMENT '审核完成时间',
+  `review_reason` varchar(1000) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '拒绝原因或审核备注',
+  `approved_tenant_id` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '审核通过时分配的租户业务标识',
+  `approved_user_id` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '审核通过后创建的账号业务标识',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `lock_version` int NOT NULL DEFAULT '0' COMMENT '乐观锁版本号',
+  `deleted` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除标记，1 表示已删除',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_application_id` (`application_id`),
+  UNIQUE KEY `uk_submission_id` (`submission_id`),
+  KEY `idx_email_created` (`email`,`created_at`),
+  KEY `idx_status_created` (`status`,`created_at`),
+  KEY `idx_reviewed_by` (`reviewed_by`),
+  KEY `idx_approved_tenant` (`approved_tenant_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='邮箱注册申请，审核通过前不创建登录账号';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `t_kb_registration_application_role` (
+  `application_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '注册申请业务标识',
+  `role_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '审核当时授予的角色业务标识',
+  `created_at` datetime NOT NULL COMMENT '审核完成时间',
+  PRIMARY KEY (`application_id`,`role_id`),
+  KEY `idx_role_id` (`role_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='注册审核授予角色的不可变快照';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `t_kb_registration_submission_claim` (
+  `submission_id` char(36) COLLATE utf8mb4_general_ci NOT NULL COMMENT '客户端一次提交幂等标识',
+  `ticket_hash` char(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '首次绑定的高熵票据 SHA-256',
+  `created_at` datetime NOT NULL COMMENT '首次声明时间',
+  PRIMARY KEY (`submission_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='注册提交幂等标识声明';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `t_kb_resource_visit` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `tenant_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL,
+  `user_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL,
+  `resource_type` varchar(16) COLLATE utf8mb4_general_ci NOT NULL,
+  `resource_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL,
+  `visited_at` datetime(6) NOT NULL,
+  `created_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `updated_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `lock_version` int NOT NULL DEFAULT '0',
+  `deleted` tinyint NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_resource_visit_owner` (`tenant_id`,`user_id`,`resource_type`,`resource_id`),
+  KEY `idx_resource_visit_recent` (`tenant_id`,`user_id`,`visited_at`,`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='本人最近资源访问，不保存正文与页面参数';
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
@@ -911,11 +1162,27 @@ CREATE TABLE `t_kb_role` (
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `lock_version` int NOT NULL DEFAULT '0' COMMENT '乐观锁版本号',
   `deleted` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除标记，1 表示已删除',
+  `app_scope_all` tinyint NOT NULL DEFAULT '0' COMMENT '是否可使用本租户全部应用，仍需 app:use 权限',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_role_id` (`role_id`),
   UNIQUE KEY `uk_tenant_code` (`tenant_id`,`code`),
   KEY `idx_tenant` (`tenant_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='角色，权限码与知识库数据范围的挂载点';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `t_kb_role_app` (
+  `id` bigint NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  `role_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '所属角色业务标识，租户通过角色校验',
+  `app_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '可使用应用的业务标识',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `lock_version` int NOT NULL DEFAULT '0',
+  `deleted` tinyint NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_role_app` (`role_id`,`app_id`),
+  KEY `idx_app` (`app_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='角色可使用的应用，替换范围时物理删除旧关联';
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
@@ -1038,6 +1305,7 @@ CREATE TABLE `t_kb_task` (
   `lock_version` int NOT NULL DEFAULT '0' COMMENT '乐观锁版本号',
   `deleted` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除标记，1 表示已删除',
   `skipped_count` int DEFAULT NULL COMMENT '被输出校验跳过的分片数，仅 GRAPH_EXTRACT 任务使用',
+  `interrupted_count` int NOT NULL DEFAULT '0' COMMENT '连续因进程退出而中断的次数，成功后归零',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_task_id` (`task_id`),
   KEY `idx_biz_id` (`biz_id`),
@@ -1089,7 +1357,7 @@ CREATE TABLE `t_kb_web_credential` (
   `host` varchar(255) COLLATE utf8mb4_general_ci NOT NULL COMMENT '凭据生效的精确 host（带非默认端口则含端口），全局唯一',
   `auth_type` varchar(16) COLLATE utf8mb4_general_ci NOT NULL COMMENT '认证类型：BASIC 用户名密码 / HEADER 任意请求头（覆盖 Bearer 与 Cookie）',
   `username` varchar(128) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'BASIC 的用户名，HEADER 类型为 null',
-  `secret` varchar(512) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'BASIC 存密码，HEADER 存头的完整值，接口永不回传',
+  `secret` varchar(2048) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'BASIC 存密码，HEADER 存头的完整值；enc:v1: 开头为密文，接口永不回传',
   `header_name` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'HEADER 的头名（如 Authorization / Cookie），BASIC 类型为 null',
   `enabled` tinyint NOT NULL DEFAULT '1' COMMENT '置 0 时抓取不再使用该凭据，行保留',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -1121,6 +1389,8 @@ CREATE TABLE `t_kb_web_source` (
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `lock_version` int NOT NULL DEFAULT '0' COMMENT '乐观锁版本号',
   `deleted` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除标记，1 表示已删除',
+  `last_success_at` datetime DEFAULT NULL COMMENT '最近完整抓取成功时间',
+  `last_content_change_at` datetime DEFAULT NULL COMMENT '最近实际接入新内容时间',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_source_id` (`source_id`),
   UNIQUE KEY `uk_kb_url` (`kb_id`,`url_hash`),
@@ -1130,13 +1400,13 @@ CREATE TABLE `t_kb_web_source` (
 
 -- ============================================================================
 -- 二、初始化数据
---     默认租户 1 条 + 权限码目录 21 条（即"菜单数据"）
---     + 内置角色 5 个 + 角色权限绑定 53 条
+--     默认租户 1 条 + 权限码目录 22 条（即"菜单数据"）
+--     + 内置角色 5 个 + 角色权限绑定 54 条
 -- ============================================================================
 
 INSERT INTO `t_kb_tenant` (`id`, `tenant_id`, `code`, `name`, `status`, `builtin`, `monthly_token_quota`, `created_at`, `updated_at`, `lock_version`, `deleted`) VALUES (1,'tnt_default0000000','DEFAULT','默认租户','ENABLED',1,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0);
-INSERT INTO `t_kb_permission` (`id`, `code`, `name`, `module`, `module_name`, `sort_order`, `created_at`, `updated_at`, `lock_version`, `deleted`) VALUES (1,'kb:read','查看知识库与文档','KB','知识库',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(2,'kb:write','管理知识库与索引配置','KB','知识库',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(3,'kb:delete','删除知识库','KB','知识库',30,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(4,'doc:write','管理文档、分片与数据源','KB','知识库',40,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(5,'doc:review','内容审核与回收站','KB','知识库',50,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(6,'search:debug','检索与问答调试','RETRIEVAL','检索',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(7,'feedback:manage','处理检索反馈','RETRIEVAL','检索',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(8,'eval:read','查看评测集与评测结果','EVAL','评测',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(9,'eval:write','维护评测集与人工标注','EVAL','评测',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(10,'eval:run','发起评测运行','EVAL','评测',30,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(11,'app:read','查看应用与版本','APP','应用',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(12,'app:write','管理应用与版本配置','APP','应用',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(13,'app:release','提测、发布与回滚','APP','应用',30,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(14,'apikey:manage','管理对外 API Key','OPENAPI','开放接口',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(15,'audit:read','查看调用审计与检索洞察','OPENAPI','开放接口',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(16,'system:config','系统设置、告警与词典','SYSTEM','系统',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(17,'user:manage','用户管理','SYSTEM','系统',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(18,'role:manage','角色与权限管理','SYSTEM','系统',30,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(19,'tenant:manage','租户管理','SYSTEM','系统',40,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(20,'memory:read','查看记忆库与检索调试','MEMORY','记忆库',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(21,'memory:write','管理记忆库、规则与 Memory Key','MEMORY','记忆库',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0);
-INSERT INTO `t_kb_role` (`id`, `role_id`, `tenant_id`, `code`, `name`, `description`, `builtin`, `kb_scope_all`, `created_at`, `updated_at`, `lock_version`, `deleted`) VALUES (1,'role_superadmin000','tnt_default0000000','SUPER_ADMIN','超级管理员','拥有全部权限与全部知识库范围，不可删除',1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(2,'role_kbadmin00000','tnt_default0000000','KB_ADMIN','知识库管理员','知识库、文档、评测与应用的完整管理权，不含用户与角色管理',1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(3,'role_editor000000','tnt_default0000000','EDITOR','内容编辑','上传与维护文档，可做检索调试，不能删库也不能审核',1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(4,'role_reviewer0000','tnt_default0000000','REVIEWER','内容审核员','审核文档上下架、处理检索反馈与回收站',1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(5,'role_viewer000000','tnt_default0000000','VIEWER','只读用户','只读浏览与检索调试，域账号首次登录的默认角色',1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0);
-INSERT INTO `t_kb_role_permission` (`id`, `role_id`, `permission_code`, `created_at`, `updated_at`, `lock_version`, `deleted`) VALUES (1,'role_superadmin000','apikey:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(2,'role_superadmin000','app:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(3,'role_superadmin000','app:release',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(4,'role_superadmin000','app:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(5,'role_superadmin000','audit:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(6,'role_superadmin000','doc:review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(7,'role_superadmin000','doc:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(8,'role_superadmin000','eval:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(9,'role_superadmin000','eval:run',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(10,'role_superadmin000','eval:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(11,'role_superadmin000','feedback:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(12,'role_superadmin000','kb:delete',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(13,'role_superadmin000','kb:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(14,'role_superadmin000','kb:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(15,'role_superadmin000','role:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(16,'role_superadmin000','search:debug',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(17,'role_superadmin000','system:config',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(18,'role_superadmin000','user:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(32,'role_kbadmin00000','apikey:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(33,'role_kbadmin00000','app:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(34,'role_kbadmin00000','app:release',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(35,'role_kbadmin00000','app:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(36,'role_kbadmin00000','audit:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(37,'role_kbadmin00000','doc:review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(38,'role_kbadmin00000','doc:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(39,'role_kbadmin00000','eval:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(40,'role_kbadmin00000','eval:run',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(41,'role_kbadmin00000','eval:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(42,'role_kbadmin00000','feedback:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(43,'role_kbadmin00000','kb:delete',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(44,'role_kbadmin00000','kb:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(45,'role_kbadmin00000','kb:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(46,'role_kbadmin00000','search:debug',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(47,'role_kbadmin00000','system:config',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(63,'role_editor000000','kb:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(64,'role_editor000000','doc:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(65,'role_editor000000','search:debug',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(66,'role_editor000000','eval:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(67,'role_editor000000','app:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(68,'role_reviewer0000','kb:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(69,'role_reviewer0000','doc:review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(70,'role_reviewer0000','search:debug',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(71,'role_reviewer0000','feedback:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(72,'role_reviewer0000','eval:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(73,'role_viewer000000','kb:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(74,'role_viewer000000','search:debug',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(75,'role_viewer000000','eval:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(76,'role_viewer000000','app:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(77,'role_superadmin000','tenant:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(78,'role_superadmin000','memory:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(79,'role_superadmin000','memory:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(80,'role_kbadmin00000','memory:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(81,'role_kbadmin00000','memory:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0);
+INSERT INTO `t_kb_permission` (`id`, `code`, `name`, `module`, `module_name`, `sort_order`, `created_at`, `updated_at`, `lock_version`, `deleted`) VALUES (1,'kb:read','查看知识库与文档','KB','知识库',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(2,'kb:write','管理知识库与索引配置','KB','知识库',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(3,'kb:delete','删除知识库','KB','知识库',30,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(4,'doc:write','管理文档、分片与数据源','KB','知识库',40,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(5,'doc:review','内容审核与回收站','KB','知识库',50,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(6,'search:debug','检索与问答调试','RETRIEVAL','检索',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(7,'feedback:manage','处理检索反馈','RETRIEVAL','检索',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(8,'eval:read','查看评测集与评测结果','EVAL','评测',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(9,'eval:write','维护评测集与人工标注','EVAL','评测',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(10,'eval:run','发起评测运行','EVAL','评测',30,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(11,'app:read','查看应用与版本','APP','应用',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(12,'app:write','管理应用与版本配置','APP','应用',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(13,'app:release','提测、发布与回滚','APP','应用',30,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(14,'apikey:manage','管理对外 API Key','OPENAPI','开放接口',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(15,'audit:read','查看调用审计与检索洞察','OPENAPI','开放接口',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(16,'system:config','系统设置、告警与词典','SYSTEM','系统',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(17,'user:manage','用户管理','SYSTEM','系统',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(18,'role:manage','角色与权限管理','SYSTEM','系统',30,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(19,'tenant:manage','租户管理','SYSTEM','系统',40,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(20,'memory:read','查看记忆库与检索调试','MEMORY','记忆库',10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(21,'memory:write','管理记忆库、规则与 Memory Key','MEMORY','记忆库',20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(22,'app:use','使用已发布的应用','APP','应用',5,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0);
+INSERT INTO `t_kb_role` (`id`, `role_id`, `tenant_id`, `code`, `name`, `description`, `builtin`, `kb_scope_all`, `created_at`, `updated_at`, `lock_version`, `deleted`, `app_scope_all`) VALUES (1,'role_superadmin000','tnt_default0000000','SUPER_ADMIN','超级管理员','拥有全部权限与全部知识库范围，不可删除',1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0,1),(2,'role_kbadmin00000','tnt_default0000000','KB_ADMIN','知识库管理员','知识库、文档、评测与应用的完整管理权，不含用户与角色管理',1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0,0),(3,'role_editor000000','tnt_default0000000','EDITOR','内容编辑','上传与维护文档，可做检索调试，不能删库也不能审核',1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0,0),(4,'role_reviewer0000','tnt_default0000000','REVIEWER','内容审核员','审核文档上下架、处理检索反馈与回收站',1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0,0),(5,'role_viewer000000','tnt_default0000000','VIEWER','只读用户','只读浏览与检索调试，域账号首次登录的默认角色',1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0,0);
+INSERT INTO `t_kb_role_permission` (`id`, `role_id`, `permission_code`, `created_at`, `updated_at`, `lock_version`, `deleted`) VALUES (1,'role_superadmin000','apikey:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(2,'role_superadmin000','app:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(3,'role_superadmin000','app:release',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(4,'role_superadmin000','app:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(5,'role_superadmin000','audit:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(6,'role_superadmin000','doc:review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(7,'role_superadmin000','doc:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(8,'role_superadmin000','eval:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(9,'role_superadmin000','eval:run',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(10,'role_superadmin000','eval:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(11,'role_superadmin000','feedback:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(12,'role_superadmin000','kb:delete',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(13,'role_superadmin000','kb:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(14,'role_superadmin000','kb:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(15,'role_superadmin000','role:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(16,'role_superadmin000','search:debug',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(17,'role_superadmin000','system:config',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(18,'role_superadmin000','user:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(32,'role_kbadmin00000','apikey:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(33,'role_kbadmin00000','app:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(34,'role_kbadmin00000','app:release',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(35,'role_kbadmin00000','app:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(36,'role_kbadmin00000','audit:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(37,'role_kbadmin00000','doc:review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(38,'role_kbadmin00000','doc:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(39,'role_kbadmin00000','eval:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(40,'role_kbadmin00000','eval:run',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(41,'role_kbadmin00000','eval:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(42,'role_kbadmin00000','feedback:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(43,'role_kbadmin00000','kb:delete',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(44,'role_kbadmin00000','kb:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(45,'role_kbadmin00000','kb:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(46,'role_kbadmin00000','search:debug',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(47,'role_kbadmin00000','system:config',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(63,'role_editor000000','kb:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(64,'role_editor000000','doc:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(65,'role_editor000000','search:debug',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(66,'role_editor000000','eval:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(67,'role_editor000000','app:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(68,'role_reviewer0000','kb:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(69,'role_reviewer0000','doc:review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(70,'role_reviewer0000','search:debug',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(71,'role_reviewer0000','feedback:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(72,'role_reviewer0000','eval:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(73,'role_viewer000000','kb:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(74,'role_viewer000000','search:debug',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(75,'role_viewer000000','eval:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(76,'role_viewer000000','app:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(77,'role_superadmin000','tenant:manage',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(78,'role_superadmin000','memory:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(79,'role_superadmin000','memory:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(80,'role_kbadmin00000','memory:read',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(81,'role_kbadmin00000','memory:write',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0),(82,'role_superadmin000','app:use',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,0);
 
 SET FOREIGN_KEY_CHECKS = 1;

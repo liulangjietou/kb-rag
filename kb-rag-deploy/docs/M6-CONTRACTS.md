@@ -15,6 +15,13 @@
 5. **快照缺失降级**：RELEASED 调用发现快照索引不存在（如被误删）→ 回退 live 别名 + 当前激活集合，degraded += `snapshot_index_missing`，error 日志带错误码。需求文档 §4.8 degraded 枚举**同 PR 增补该值**（deploy 收尾，升 v1.12）。
 6. **快照路径关闭孤儿自愈**：孤儿/禁用自愈、双写补偿、config_stale 重建一律只作用于 live 别名。快照索引召回的 chunk 若 MySQL 行已不存在（标注合并/拆分或版本清理所删）→ **直接丢弃出排序 + info 日志，绝不触发引擎删除**——自愈按 live 语义删快照数据是跨索引误伤（本条为正确性红线，单测必须覆盖）。
 7. **禁用广播**：分片禁用/启用是全局质量止血，除 live 别名外同步广播到该库 registry 中所有生效快照索引（两个引擎均为原地更新，代价都低；检索后 MySQL enabled 过滤作为兜底仍然保留）。内容性操作（编辑重嵌入/合并/拆分/删除）不碰快照。
+
+> **快照正文的保留（2026-12-22 修复）**：快照索引只存向量与过滤字段，正文按分片 id 回 MySQL 读取。此前读取时只看未删除的行，重建、合并、拆分软删旧行后，已发布版本就召回为空；编辑则原地改写正文，让已发布版本返回未经门禁的内容。现在：
+> - 快照路径读取分片时包含已软删的行，因此返回发布时的正文；停用开关仍然生效。升级后历史发布版本自动恢复，只有正文曾被原地编辑覆盖的需要重新发布。
+> - 禁用某个分片时，会按正文摘要同步停用同一文档中已换代、但仍被快照引用的分片。重新切分后正文不同的旧分片匹配不上，需要重新发布。
+> - 要让已发布版本停止返回某段内容，应先禁用再编辑，或重新发布。删除文档仍会让内容从所有发布版本消失。
+> - 快照中子分片的偏移已失效时，父分片整段返回，不做局部剔除。
+> - 快照路径不走图谱路与多模态路：两者只有实时数据，混入后已发布版本会随知识库变化。图片在发布版本中通过视觉转写文本召回，不记降级。
 8. **归档保护（VersionPinChecker 落地）**：新增 `AppVersionPinChecker` 替换 `NoPinVersionPinChecker`：document_version 被**任意未删除应用版本**（含 SUPERSEDED，只要其 visible_version_ids 尚未随快照清理而清空）引用即 pinned，`VersionRetentionService` 跳过并 info 日志。SUPERSEDED 也算：其快照虽含独立索引数据，但 chunk 事实源仍在 MySQL，归档清理会破坏回滚承诺。
 9. **快照清理**：@Scheduled 任务（复用既有调度惯例）：每应用保留最近 `kb.app.snapshot-retain-count`（默认 3）个 **SUPERSEDED** 版本的快照，更旧的：删物理索引（每引擎）→ registry 置待清理 → 清空该版本 `index_snapshots` 与 `visible_version_ids`（由此解除 pin）。RELEASED 的快照永不清理。
 10. **Flyway V7**：`t_kb_app_version` 加两列——`visible_version_ids` JSON（`{kb_id:[document_version_id,...]}`）、`index_snapshots` JSON（`[{kb_id, engine, physical_index_name}]`）。无新表（registry 复用 M1 表）。

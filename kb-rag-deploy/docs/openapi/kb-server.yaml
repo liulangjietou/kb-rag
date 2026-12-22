@@ -299,8 +299,17 @@ info:
 
     `fixed_length`，否则 INVALID_PARAM。
 
+
+    0.30.0-resilience 增量：①`DegradedReason` 增 `bm25_route_unavailable`，`vector_route_unavailable`
+
+    同时覆盖已配置嵌入模型但调用失败的情况；②编辑已被发布版本引用的分片时，响应中的 `chunk_id` 会变化；
+
+    ③外部数据源与站点凭据的 secret 可加密存储；④补登既有端点 `PUT /api/v1/documents/{docId}/tags`。
+
+    均无请求参数变化。
+
     '
-  version: 0.29.0-split-quality
+  version: 0.30.0-resilience
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0
@@ -2789,7 +2798,7 @@ paths:
       tags:
       - document
       summary: 重建索引
-      description: 幂等：按当前激活版本重建先删旧 chunk 再重建，失败可重试。
+      description: 幂等：先写入新分片再移除旧分片，失败时旧内容继续提供检索，可重试。
       responses:
         '200':
           description: 已受理
@@ -2799,6 +2808,37 @@ paths:
                 $ref: '#/components/schemas/EmptyResult'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/documents/{docId}/tags:
+    parameters:
+    - $ref: '#/components/parameters/DocId'
+    put:
+      tags:
+      - document
+      summary: 替换文档标签
+      description: '整体替换标签，空数组或不传表示清空。只更新检索引擎中的 `tag_ids` 字段，不重新索引；
+        已发布版本的快照保持发布时的标签。'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tag_ids:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/ResultEnvelope'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/Document'
   /api/v1/documents/{docId}/chunks:
     parameters:
     - $ref: '#/components/parameters/DocId'
@@ -3395,7 +3435,8 @@ paths:
       - ext-source
       summary: 登记外部数据源并异步触发首同步
       description: 'M14/M23：连接器特定字段先 fast-fail，落行后异步受理首次扫描（对象或页面数不可控，
-        不同步阻塞登记）；同 KB 重名 INVALID_PARAM。secret_key 明文落库、读 API 恒脱敏。'
+        不同步阻塞登记）；同 KB 重名 INVALID_PARAM。secret_key 在配置 KB_CREDENTIAL_ENCRYPTION_KEY 后加密落库、读 API 恒脱敏。endpoint
+        指向云厂商元数据地址时返回 INVALID_PARAM。'
       requestBody:
         required: true
         content:
@@ -4222,6 +4263,8 @@ paths:
   /api/v1/chunks/{chunkId}:
     put:
       summary: Edit chunk text, re-embed and sync both engines
+      description: '所在文档版本已被发布版本引用时，编辑会写入新的分片并停用旧分片，响应中的 `chunk_id`
+        与请求路径不同；后续操作须使用响应中的 id。已发布版本继续返回发布时的正文。'
       tags:
       - annotation
       parameters: &id004
@@ -9869,9 +9912,9 @@ components:
       - bm25
     DegradedReason:
       type: string
-      description: '检索降级原因枚举。M1 仅定义 vector_route_unavailable（零 Key 场景，向量路不可用，
+      description: '检索降级原因枚举。M1 定义 vector_route_unavailable（零 Key、嵌入调用失败或向量引擎故障，
 
-        仅走 BM25 单路）。M2 新增（M2-CONTRACTS.md §1.1/§1.2/§1.3）：
+        仅走 BM25 单路）。0.30.0 新增 bm25_route_unavailable（BM25 引擎故障，仅走其余召回路）。M2 新增（M2-CONTRACTS.md §1.1/§1.2/§1.3）：
 
         query_rewrite_timeout（改写超时/失败降级用原 query，或显式开启改写却无模型）、
 
@@ -9898,6 +9941,7 @@ components:
         '
       enum:
       - vector_route_unavailable
+      - bm25_route_unavailable
       - query_rewrite_timeout
       - query_rewrite_error
       - query_rewrite_unavailable

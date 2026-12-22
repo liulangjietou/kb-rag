@@ -54,10 +54,26 @@ public class DisabledChildVisibility {
         if (CollectionUtils.isEmpty(parentIds)) {
             return Map.of();
         }
-        List<Chunk> disabled = chunkMapper.selectList(new LambdaQueryWrapper<Chunk>()
+        return groupByParent(chunkMapper.selectList(new LambdaQueryWrapper<Chunk>()
                 .in(Chunk::getParentId, parentIds)
                 .eq(Chunk::getEnabled, DISABLED)
-                .orderByAsc(Chunk::getSeq));
+                .orderByAsc(Chunk::getSeq)));
+    }
+
+    /**
+     * 发布快照路径的同名查询：父分片可能已经换代，它的禁用子分片随之被软删，仍要从正文里剔除。
+     *
+     * @param parentIds parent chunk ids recalled from a release snapshot, ignored when empty
+     * @return disabled children per parent, parents without any absent from the map
+     */
+    public Map<String, List<DisabledChild>> retainedDisabledChildrenOf(List<String> parentIds) {
+        if (CollectionUtils.isEmpty(parentIds)) {
+            return Map.of();
+        }
+        return groupByParent(chunkMapper.selectRetainedDisabledChildren(parentIds));
+    }
+
+    private Map<String, List<DisabledChild>> groupByParent(List<Chunk> disabled) {
         if (CollectionUtils.isEmpty(disabled)) {
             return Map.of();
         }

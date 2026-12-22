@@ -12,6 +12,14 @@
 
 ### Added
 
+- **索引任务中断续跑**：server 重启后，停在「处理中」的文档会自动续跑，**升级后首次启动会处理历史遗留的文档并产生模型
+  调用费用**。新配置键 `INDEX_RECOVERY_ENABLED`（默认 `true`）、`INDEX_RECOVERY_INTERVAL_MS`、
+  `INDEX_RECOVERY_TIMEOUT_MINUTES`、`INDEX_RECOVERY_BATCH_SIZE`、`INDEX_MAX_INTERRUPTIONS`。多实例部署必须关闭。含 Flyway V36。
+- **第三方凭据加密（可选）**：新配置键 `KB_CREDENTIAL_ENCRYPTION_KEY`。启用后旧版本镜像无法使用库中的凭据，
+  密钥丢失只能重新录入。含 Flyway V37。
+- **server 与 web 的 Dockerfile**，用法见各自 README。
+- `validate_config.py` 新增默认值一致性校验：`application.yml` 与 `.env.example` 的默认值不一致时 CI 失败。
+
 - **切分策略扩展、重排候选联动与员工差评自动建单**：OpenAPI `kb-server.yaml` 升至 `0.29.0-split-quality`，
   新增 `embedding_semantic` / `table_row` 切分策略、`split_strategy_by_ext` 与
   `GET/PUT /api/v1/system/quality-automation-config`。**无 Flyway、无新增环境变量**；新增三个配置键
@@ -21,10 +29,27 @@
 
 ### Changed
 
+- **中间件端口默认只绑定 `127.0.0.1`**：此前监听所有网卡，而 lite 模式的 Elasticsearch 没有鉴权，同网段即可读取全部正文。
+  分机部署需设置 `KB_BIND_ADDRESS` 并配合防火墙，**不设置会导致 server 连不上中间件**。
+- **默认值变化**：`KB_CACHE_PROVIDER` 由 `redis` 改为 `local`；`REGISTRATION_HMAC_KEY` 默认为空，未配置时邮箱注册关闭；
+  `ADMIN_MAIL_ENABLED` 默认 `false`。只影响没有显式配置的部署。
+- `EXT_SOURCE_ALLOW_INTERNAL_ADDRESS`（默认 `true`）：设为 `false` 可禁止外部数据源访问内网地址；云厂商元数据地址始终禁止。
+- OpenAPI 升至 `0.30.0-resilience`：`DegradedReason` 增加 `bm25_route_unavailable`；编辑分片可能返回新的 `chunk_id`；
+  补登 `PUT /api/v1/documents/{docId}/tags`。
+
 - **新建知识库的默认索引配置变化**：已配置嵌入模型时默认 `embedding_semantic`，xlsx/xls/csv 默认 `table_row`。
   既有知识库保持原配置，升级零操作。
 
 ### Fixed
+
+- **知识库重建或分片编辑后，已发布应用召回为空或返回改后的正文**：升级后历史版本自动恢复；只有正文曾被直接编辑过的
+  应用需要重新发布一次。已发布版本的检索也不再混入实时的图谱与图片向量召回（文档原本就如此承诺，代码未实现）。
+- **嵌入服务或检索引擎单点故障时检索整体报错**：现在降级为其余召回路，响应中带降级原因，升级零操作。
+- **`restore.sh` 恢复 Qdrant 后向量检索不可用**：集合快照不含别名，脚本现在自动重建；已有备份可直接重新恢复。
+- **`.env.example` 的两个空值会覆盖默认值**：`CORS_ALLOWED_ORIGINS=` 会拒绝所有浏览器访问，
+  `MULTIMODAL_EMBEDDING_API_KEY=` 会挡住对 `DASHSCOPE_API_KEY` 的继承。**已有 `.env` 中若有这两行空值，请删除**。
+- **Elasticsearch 与 server 不同机时 `/actuator/health` 恒为 `DOWN`**，会让依赖它的探针误判，升级零操作。
+- `sql/kb_rag_full_schema.sql` 落后于迁移脚本，已重新生成到 V37（60 张表）。
 
 - **父子分片下按扩展名覆盖的切分策略被静默忽略、却仍写进配置指纹**：开启父子分片的知识库，表格文件实际按
   定长两级切分，配置与指纹却记着 `table_row`；同时 `PUT /api/v1/kb/{kbId}/index-config` 此前不接收
