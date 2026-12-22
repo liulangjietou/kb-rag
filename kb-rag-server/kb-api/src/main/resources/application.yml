@@ -88,6 +88,10 @@ management:
   health:
     defaults:
       enabled: true
+    # 框架自带的检查只认 spring.elasticsearch.uris，未配置时固定连 localhost:9200，ES 部署在别处就永远 DOWN。
+    # ES 由 EsHealthIndicator 按 kb.es.uri 探活。
+    elasticsearch:
+      enabled: false
 
 # 控制台会话框架。会话时长不在这里配：它由 kb.auth.token-ttl-hours 统一决定，
 # 由 ConsoleSessionConfig 在启动时写入框架配置，避免同一件事出现两个可改的地方。
@@ -113,15 +117,15 @@ sa-token:
   # 关掉框架自带的启动横幅：本项目有自己的 banner.txt，MyBatis-Plus 的横幅同样是关的（见上面的
   # mybatis-plus.global-config.banner）。第三方 logo 逐个堆进启动日志，会把真正要看的信息挤下去。
   # 想确认 Sa-Token 是否接管了会话，看 ConsoleSessionConfig 打的那两行 initialized / timeout aligned。
-  is-print: true
+  is-print: false
 # 邮件开关与凭据完全由部署环境提供。enabled=true 但必需字段为空时，发送端口仍保持不可用，
 # 避免审核或验证码流程反复连接一个并不存在的 SMTP 服务。
 mail:
-  enabled: ${ADMIN_MAIL_ENABLED:true}
+  enabled: ${ADMIN_MAIL_ENABLED:false}
   host: ${ADMIN_MAIL_HOST:smtp.163.com}
   port: ${ADMIN_MAIL_PORT:465}
-  username: ${ADMIN_MAIL_USERNAME:xxx@163.com}
-  password: ${ADMIN_MAIL_PASSWORD:xxxxxxxxxxx}
+  username: ${ADMIN_MAIL_USERNAME:}
+  password: ${ADMIN_MAIL_PASSWORD:}
   from: ${ADMIN_MAIL_FROM:}
   login-url: ${ADMIN_MAIL_LOGIN_URL:}
   ssl-enabled: ${ADMIN_MAIL_SSL_ENABLED:true}
@@ -132,7 +136,7 @@ mail:
 # 注册 HMAC 密钥必须由环境显式注入；源码默认空值不会形成所有部署共享的伪密钥。
 registration:
   enabled: ${REGISTRATION_ENABLED:true}
-  code-hmac-key: ${REGISTRATION_HMAC_KEY:4e45ae4cb57c47d49c229f9bbeb63d974e45ae4cb57c47d49c229f9bbeb63d97}
+  code-hmac-key: ${REGISTRATION_HMAC_KEY:}
   code-ttl-minutes: ${REGISTRATION_CODE_TTL_MINUTES:10}
   ticket-ttl-minutes: ${REGISTRATION_TICKET_TTL_MINUTES:15}
   resend-seconds: ${REGISTRATION_RESEND_SECONDS:60}
@@ -169,7 +173,7 @@ kb:
   # 该开关同时决定会话与 RBAC 权限缓存的存放位置，两者同步切换、不可分开配置——只共享其一会造成
   # 「登录态跨节点一致、授权判据不一致」的错位。详见 README 的"多实例部署"一节。
   cache:
-    provider: ${KB_CACHE_PROVIDER:redis}
+    provider: ${KB_CACHE_PROVIDER:local}
   vector:
     engine: ${VECTOR_ENGINE:es}
   es:
@@ -347,6 +351,14 @@ kb:
     # ES/Qdrant），本机 CPU 上只有切分那一小段，所以别照机器核数定——真正的天花板通常是解析服务的
     # 工作线程数（PARSER_MAX_WORKERS），调到远超它只会让请求堆在解析服务门口。
     concurrency: ${INDEX_CONCURRENCY:4}
+    # 进程重启或崩溃后自动续跑未完成的索引任务。本进程正在处理的任务不会被误判；多实例部署时把超时
+    # 调到大于单个阶段的最长耗时，否则会重复处理另一个实例手上的文档。
+    recovery-enabled: ${INDEX_RECOVERY_ENABLED:true}
+    recovery-interval-ms: ${INDEX_RECOVERY_INTERVAL_MS:60000}
+    recovery-timeout-minutes: ${INDEX_RECOVERY_TIMEOUT_MINUTES:10}
+    recovery-batch-size: ${INDEX_RECOVERY_BATCH_SIZE:50}
+    # 同一篇文档连续中断这么多次后停止续跑，标记为索引失败交给人工处理。
+    max-interruptions: ${INDEX_MAX_INTERRUPTIONS:3}
   split:
     max-tokens: ${SPLIT_MAX_TOKENS:600}
     overlap-tokens: ${SPLIT_OVERLAP_TOKENS:100}
@@ -513,11 +525,15 @@ kb:
       # Master switch for JS rendering; off on an image without Chromium so render_js sources fall back.
       enabled: ${WEB_IMPORT_RENDER_ENABLED:true}
       # Budget of one render, permit wait and navigation alike; a slow page fails rather than hangs.
-      timeout-ms: ${WEB_IMPORT_RENDER_TIMEOUT_MS:30000}
+      timeout-ms: ${WEB_IMPORT_RENDER_TIMEOUT_MS:20000}
       # Concurrent renders; a browser context holds hundreds of MB, so the fan-out is bounded.
       max-concurrency: ${WEB_IMPORT_RENDER_MAX_CONCURRENCY:2}
       # When a navigation is considered done: load, domcontentloaded or networkidle.
-      wait-until: ${WEB_IMPORT_RENDER_WAIT_UNTIL:load}
+      wait-until: ${WEB_IMPORT_RENDER_WAIT_UNTIL:networkidle}
+  security:
+    # Base64 of 32 random bytes (openssl rand -base64 32). Encrypts object store secrets and site credentials at
+    # rest; empty keeps them in clear. Losing the key means re-entering every credential.
+    credential-encryption-key: ${KB_CREDENTIAL_ENCRYPTION_KEY:}
   ext-source:
     sync-cron: ${EXT_SOURCE_SYNC_CRON:0 0 3 * * *}
     sync-enabled: ${EXT_SOURCE_SYNC_ENABLED:true}
@@ -527,6 +543,11 @@ kb:
     max-objects-per-source: ${EXT_SOURCE_MAX_OBJECTS_PER_SOURCE:500}
     # Per call budget against the object store, connect and read alike.
     fetch-timeout-ms: ${EXT_SOURCE_FETCH_TIMEOUT_MS:30000}
+    # Self hosted object stores normally live on private addresses, hence true. Turn it off where sources can be
+    # registered by people who are not fully trusted; cloud metadata addresses are refused either way.
+    allow-internal-address: ${EXT_SOURCE_ALLOW_INTERNAL_ADDRESS:true}
+    # Move the bound document to the trash once its object vanished from a complete listing.
+    trash-on-vanished: ${EXT_SOURCE_TRASH_ON_VANISHED:false}
   model-usage:
     # A normal provider failure releases immediately. A stale reservation is conservatively settled
     # because the process may have died after provider acceptance; keep this above the longest read timeout.

@@ -28,6 +28,18 @@ npm run dev      # 启动开发服务器，默认端口 20002
 | `npm run test:e2e` | Playwright 浏览器夹具测试（需先 `npx playwright install chromium`） |
 | `npx tsc --noEmit` | 仅做类型检查，不产出文件 |
 
+## 容器镜像
+
+```bash
+docker build -t kb-rag-web .
+docker run -d --name kb-rag-web --network kb-rag-net -p 20002:8080 -e KB_SERVER_ORIGIN=http://kb-rag-server:20000 kb-rag-web
+```
+
+镜像内的 nginx 提供静态文件，并把 `/api/` 转发到 `KB_SERVER_ORIGIN`。使用前请在服务端配置：
+
+- `CORS_ALLOWED_ORIGINS`：用户实际访问的管理台地址。
+- `TRUSTED_PROXY_CIDRS`：加上 nginx 容器所在网段，否则审计与限流看到的都是 nginx 的地址。
+
 ## 页面与路由
 
 守卫嵌套：`RequireAuth → RequirePasswordChanged → AuthenticatedShell(ModelStatusProvider + MainLayout)`，壳内每组路由再由 `RequirePermission` 按权限码放行，无权访问落到 `/no-access`。

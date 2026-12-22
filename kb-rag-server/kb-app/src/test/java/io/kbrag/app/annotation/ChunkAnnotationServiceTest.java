@@ -1,5 +1,6 @@
 package io.kbrag.app.annotation;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import io.kbrag.app.index.ChunkEmbedder;
 import io.kbrag.app.index.ChunkIndexWriter;
@@ -13,6 +14,7 @@ import io.kbrag.domain.enums.EmbeddingStatus;
 import io.kbrag.domain.mapper.ChunkMapper;
 import io.kbrag.domain.model.KbIndexConfig;
 import io.kbrag.domain.model.ParentChildParams;
+import io.kbrag.domain.port.VersionPinChecker;
 import io.kbrag.domain.service.BizIdGenerator;
 import io.kbrag.domain.service.ChunkTextHasher;
 import io.kbrag.domain.service.FixedLengthTextSplitter;
@@ -20,9 +22,14 @@ import io.kbrag.domain.service.SimpleTokenEstimator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -34,6 +41,8 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -61,6 +70,8 @@ class ChunkAnnotationServiceTest {
     private KnowledgeBaseService knowledgeBaseService;
     private AnnotationRecorder annotationRecorder;
     private BizIdGenerator bizIdGenerator;
+    private VersionPinChecker versionPinChecker;
+    private TransactionOperations transactionOperations;
     private ChunkAnnotationService service;
 
     @BeforeEach
@@ -76,13 +87,21 @@ class ChunkAnnotationServiceTest {
         bizIdGenerator = mock(BizIdGenerator.class);
 
         when(chunkEmbedder.isConfigured()).thenReturn(true);
-        when(chunkEmbedder.embed(anyList())).thenReturn(java.util.Map.of());
+        when(chunkEmbedder.embed(anyList())).thenReturn(Map.of());
         when(knowledgeBaseService.indexConfigOf(anyString())).thenReturn(indexConfig());
         when(bizIdGenerator.chunkId()).thenAnswer(invocation -> "ck_new_" + System.nanoTime());
 
+        versionPinChecker = mock(VersionPinChecker.class);
+        when(versionPinChecker.pinnedVersionIds(DOC_ID)).thenReturn(Set.of());
+        transactionOperations = mock(TransactionOperations.class);
+        when(transactionOperations.execute(any())).thenAnswer(
+                invocation -> invocation.<TransactionCallback<Object>>getArgument(0).doInTransaction(null));
+        doCallRealMethod().when(transactionOperations).executeWithoutResult(any());
+
         service = new ChunkAnnotationService(chunkMapper, new ChunkTextHasher(), chunkIndexWriter,
                 chunkEmbedder, knowledgeBaseService, annotationRecorder, bizIdGenerator,
-                new FixedLengthTextSplitter(new SimpleTokenEstimator()));
+                new FixedLengthTextSplitter(new SimpleTokenEstimator()), versionPinChecker,
+                transactionOperations);
     }
 
     @Test
@@ -275,6 +294,7 @@ class ChunkAnnotationServiceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void shouldRecutTheChildrenOfASplitParentInsteadOfIndexingTheParent() {
         givenChunk(chunk(PARENT_ID, 0, null, "abcdefghij"));
         when(chunkMapper.selectList(any())).thenReturn(List.of(
@@ -289,9 +309,14 @@ class ChunkAnnotationServiceTest {
         // and their children are inserted.
         assertTrue(inserted.size() > parts.size());
         assertTrue(inserted.stream().anyMatch(chunk -> chunk.getParentId() != null));
-        verify(chunkIndexWriter, times(2)).write(eq(KB_ID), anyList(), any());
-        // The obsolete child generation and the source parent are both removed.
-        verify(knowledgeBaseService, times(2)).removeChunks(eq(KB_ID), any());
+        List<Chunk> freshChildren = inserted.stream().filter(chunk -> chunk.getParentId() != null).toList();
+        verify(chunkIndexWriter, times(1)).write(eq(KB_ID), eq(freshChildren), any());
+        // The obsolete child generation and the source parent leave together.
+        ArgumentCaptor<LambdaQueryWrapper<Chunk>> removed = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(knowledgeBaseService, times(1)).removeChunks(eq(KB_ID), removed.capture());
+        removed.getValue().getTargetSql();
+        assertEquals(Set.of("ck_child_a", "ck_child_b", PARENT_ID),
+                Set.copyOf(removed.getValue().getParamNameValuePairs().values()));
     }
 
     @Test
@@ -389,6 +414,91 @@ class ChunkAnnotationServiceTest {
 
         assertTrue(parts.stream().allMatch(part -> part.getParentStartOffset() == null));
         assertTrue(parts.stream().allMatch(part -> part.getParentEndOffset() == null));
+    }
+
+    @Test
+    void shouldKeepTheReleasedRowWhenAPinnedChunkIsEdited() {
+        Chunk released = chunk("ck_1", 3, null, "the released passage");
+        givenChunk(released);
+        givenNoChildren();
+        givenPinnedVersion();
+        List<Chunk> inserted = capturingInserts();
+
+        Chunk edited = service.edit("ck_1", "the corrected passage");
+
+        // 快照按 ck_1 回库取正文，原行只要被改写，已发布版本返回的内容就跟着变了。
+        assertEquals("the released passage", released.getContent());
+        verify(chunkMapper, never()).updateById(any(Chunk.class));
+        assertNotEquals("ck_1", edited.getChunkId());
+        assertEquals("the corrected passage", edited.getContent());
+        assertEquals(3, edited.getSeq());
+        assertEquals(List.of(edited), inserted);
+        verify(chunkIndexWriter).write(eq(KB_ID), eq(List.of(edited)), any());
+        verify(knowledgeBaseService).removeChunks(eq(KB_ID), any());
+    }
+
+    @Test
+    void shouldReplaceTheChildrenTogetherWithAPinnedParent() {
+        Chunk parent = chunk(PARENT_ID, 0, null, "the whole section");
+        Chunk child = chunk("ck_child_a", 0, PARENT_ID, "first passage");
+        child.setParentStartOffset(0);
+        child.setParentEndOffset(13);
+        child.setEnabled(0);
+        givenChunk(parent);
+        when(chunkMapper.selectList(any())).thenReturn(List.of(child));
+        givenPinnedVersion();
+        List<Chunk> inserted = capturingInserts();
+
+        Chunk edited = service.edit(PARENT_ID, "the whole section, rewritten");
+
+        // 旧子分片仍指向旧父分片，快照顺着它取到的才是发布时的正文。
+        assertEquals(PARENT_ID, child.getParentId());
+        verify(chunkMapper, never()).update(any(), any());
+        assertEquals(2, inserted.size());
+        Chunk successor = inserted.get(1);
+        assertEquals(edited.getChunkId(), successor.getParentId());
+        assertEquals("first passage", successor.getContent());
+        assertEquals(0, successor.getEnabled());
+        assertNull(successor.getParentStartOffset());
+        verify(chunkIndexWriter).write(eq(KB_ID), eq(List.of(successor)), any());
+    }
+
+    @Test
+    void shouldCarryTheQualityStopToTheSupersededCopiesOfTheSameText() {
+        Chunk current = chunk("ck_new", 0, null, "withdrawn passage");
+        givenChunk(current);
+        givenNoChildren();
+        Chunk released = chunk("ck_released", 0, null, "withdrawn passage");
+        released.setId(77L);
+        Chunk alreadyOff = chunk("ck_off", 1, null, "withdrawn passage");
+        alreadyOff.setEnabled(0);
+        when(chunkMapper.selectSupersededTwins(eq(DOC_ID), eq(VERSION_ID),
+                eq(Set.of(current.getChunkTextHash())))).thenReturn(List.of(released, alreadyOff));
+
+        List<String> changed = service.toggle("ck_new", false);
+
+        // 禁用是全局止血：重建之后快照里还是旧 id，只改新行挡不住已发布版本继续返回这段内容。
+        verify(chunkMapper).updateEnabledOfRetained(List.of(77L), 0);
+        verify(chunkIndexWriter).syncEnabled(KB_ID, List.of("ck_new", "ck_released"), false);
+        assertEquals(List.of("ck_new"), changed);
+    }
+
+    @Test
+    void shouldCallTheEmbeddingModelBeforeOpeningTheTransaction() {
+        givenChunk(chunk("ck_1", 0, null, "abcdefghij"));
+        givenNoChildren();
+
+        service.split("ck_1", List.of(5));
+
+        // 远程模型可能要等几十秒，放进事务里会一直占着数据库连接和行锁。
+        InOrder order = inOrder(chunkEmbedder, transactionOperations, chunkMapper);
+        order.verify(chunkEmbedder).embed(anyList());
+        order.verify(transactionOperations).executeWithoutResult(any());
+        order.verify(chunkMapper, times(2)).insert(any(Chunk.class));
+    }
+
+    private void givenPinnedVersion() {
+        when(versionPinChecker.pinnedVersionIds(DOC_ID)).thenReturn(Set.of(VERSION_ID));
     }
 
     /**

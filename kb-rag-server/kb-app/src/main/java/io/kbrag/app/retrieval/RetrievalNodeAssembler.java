@@ -1,6 +1,5 @@
 package io.kbrag.app.retrieval;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.kbrag.common.util.JsonUtil;
 import io.kbrag.domain.config.KbProperties;
@@ -262,6 +261,9 @@ public class RetrievalNodeAssembler {
      * <p>Parents are never indexed, so their text only exists in MySQL; this is the single reason the
      * engines can stay child only while the caller still receives a passage large enough to read.
      *
+     * <p>这里总是把已换代的软删行一并读出：在线路径上子分片存活则父分片必然存活，两种读法结果相同；
+     * 快照路径上父分片可能已被重建换代，只读存活行会让整段上下文退化成一个子分片。
+     *
      * @param units merged units
      * @return parent chunk per parent chunk id
      */
@@ -273,8 +275,7 @@ public class RetrievalNodeAssembler {
         if (CollectionUtils.isEmpty(parentIds)) {
             return Map.of();
         }
-        List<Chunk> parents = chunkMapper.selectList(new LambdaQueryWrapper<Chunk>()
-                .in(Chunk::getChunkId, parentIds));
+        List<Chunk> parents = chunkMapper.selectRetainedByChunkIds(parentIds);
         Map<String, Chunk> parentById = new HashMap<>(parents.size());
         for (Chunk parent : parents) {
             parentById.put(parent.getChunkId(), parent);

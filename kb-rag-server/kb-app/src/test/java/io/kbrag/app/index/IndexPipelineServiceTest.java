@@ -1,5 +1,6 @@
 package io.kbrag.app.index;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import io.kbrag.app.kb.KnowledgeBaseService;
 import io.kbrag.app.support.MybatisLambdaCache;
 import io.kbrag.common.api.ErrorCode;
@@ -32,6 +33,7 @@ import io.kbrag.domain.service.VersionFingerprintFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -46,6 +48,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -158,7 +161,8 @@ class IndexPipelineServiceTest {
         when(chunkMapper.selectList(any())).thenReturn(List.of());
 
         service = new IndexPipelineService(documentMapper, documentVersionMapper, chunkMapper, objectStorage,
-                parserClient, embeddingProvider, chunkEmbedder, chunkSplitter, taskLifecycle, visionProvider,
+                parserClient, embeddingProvider, chunkEmbedder, chunkSplitter, taskLifecycle,
+                new IndexTaskDispatcher(Runnable::run), visionProvider,
                 chunkIndexWriter, multimodalIndexManager, knowledgeBaseService, fingerprintFactory,
                 imageAssetService, documentCleaner, pagedContentAssembler, placeholderResolver,
                 versionArtifactReuser, activationHandler);
@@ -193,6 +197,7 @@ class IndexPipelineServiceTest {
 
     @Test
     void shouldBuildFromTheCopiedGenerationWithoutCallingTheParserWhenChunkReuseSucceeds() {
+        when(versionArtifactReuser.hasChunks(SOURCE_VERSION_ID)).thenReturn(true);
         when(versionArtifactReuser.copyChunks(any(), any(), eq(SOURCE_VERSION_ID), anyBoolean()))
                 .thenReturn(List.of(chunk()));
 
@@ -208,8 +213,7 @@ class IndexPipelineServiceTest {
     void shouldFallBackToAFullBuildWhenTheReuseSourceCarriesNoChunk() {
         // The source may have been archived between the intake decision and this call. Trusting the copy
         // blindly would activate a version with zero chunks, which no caller could ever recall.
-        when(versionArtifactReuser.copyChunks(any(), any(), eq(SOURCE_VERSION_ID), anyBoolean()))
-                .thenReturn(List.of());
+        when(versionArtifactReuser.hasChunks(SOURCE_VERSION_ID)).thenReturn(false);
 
         service.execute(VERSION_ID, DocumentVersionPlanner.Reuse.chunks(SOURCE_VERSION_ID, PARSED_OBJECT));
 
@@ -298,6 +302,47 @@ class IndexPipelineServiceTest {
         assertTrue(request.standaloneImage());
         assertFalse(request.pageStrategy());
         verify(parserClient, never()).parse(anyString(), anyString(), any());
+    }
+
+    @Test
+    void shouldKeepTheOldChunksSearchableUntilTheNewOnesAreWritten() {
+        document.setCurrentVersionId(VERSION_ID);
+        when(chunkMapper.selectList(any())).thenReturn(List.of(chunkWithId("ck_old")));
+
+        service.execute(VERSION_ID);
+
+        // 先删后写会让正在提供服务的文档在整个嵌入期间搜不到。
+        InOrder order = inOrder(chunkIndexWriter, knowledgeBaseService, activationHandler);
+        order.verify(chunkIndexWriter).write(eq(KB_ID), anyList(), any());
+        order.verify(knowledgeBaseService).removeChunks(eq(KB_ID), any());
+        order.verify(activationHandler).activateAndFollowUp(document, version);
+    }
+
+    @Test
+    void shouldWithdrawOnlyTheNewChunksWhenARerunFails() {
+        document.setCurrentVersionId(VERSION_ID);
+        version.setStatus(DocumentVersionStatus.ACTIVE);
+        when(chunkMapper.selectList(any()))
+                .thenReturn(List.of(chunkWithId("ck_old")))
+                .thenReturn(List.of(chunkWithId("ck_old"), chunkWithId("ck_new")));
+        when(chunkEmbedder.embed(anyList())).thenThrow(new IllegalStateException("embedding is down"));
+
+        service.execute(VERSION_ID);
+
+        ArgumentCaptor<LambdaQueryWrapper<Chunk>> removed = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(knowledgeBaseService).removeChunks(eq(KB_ID), removed.capture());
+        removed.getValue().getSqlSegment();
+        assertTrue(removed.getValue().getParamNameValuePairs().containsValue("ck_new"));
+        assertFalse(removed.getValue().getParamNameValuePairs().containsValue("ck_old"));
+        // 旧分片还在提供服务，版本不能被标成构建失败。
+        assertEquals(DocumentVersionStatus.ACTIVE, version.getStatus());
+        assertEquals(ProcessStatus.INDEX_FAILED, document.getProcessStatus());
+    }
+
+    private static Chunk chunkWithId(String chunkId) {
+        Chunk chunk = new Chunk();
+        chunk.setChunkId(chunkId);
+        return chunk;
     }
 
     private ChunkSplitter.SplitRequest capturedRequest() {

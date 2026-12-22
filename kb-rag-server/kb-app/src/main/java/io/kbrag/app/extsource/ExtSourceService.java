@@ -9,6 +9,7 @@ import io.kbrag.app.document.UploadOutcome;
 import io.kbrag.app.index.ActiveVersionResolver;
 import io.kbrag.app.kb.KnowledgeBaseService;
 import io.kbrag.app.metrics.KbMetrics;
+import io.kbrag.app.security.CredentialCipher;
 import io.kbrag.common.api.ErrorCode;
 import io.kbrag.common.exception.BizException;
 import io.kbrag.common.util.HashUtil;
@@ -96,6 +97,7 @@ public class ExtSourceService {
     private final KbProperties properties;
     private final KbMetrics kbMetrics;
     private final ActiveVersionResolver activeVersionResolver;
+    private final CredentialCipher credentialCipher;
     /** 当前部署为单实例，同一来源的完整扫描与失败重试不能同时写入对象结果。 */
     private final Set<String> syncingSources = ConcurrentHashMap.newKeySet();
 
@@ -109,7 +111,8 @@ public class ExtSourceService {
                             BizIdGenerator bizIdGenerator,
                             KbProperties properties,
                             KbMetrics kbMetrics,
-                            ActiveVersionResolver activeVersionResolver) {
+                            ActiveVersionResolver activeVersionResolver,
+                            CredentialCipher credentialCipher) {
         this.extSourceMapper = extSourceMapper;
         this.extSourceItemMapper = extSourceItemMapper;
         this.documentMapper = documentMapper;
@@ -120,6 +123,7 @@ public class ExtSourceService {
         this.properties = properties;
         this.kbMetrics = kbMetrics;
         this.activeVersionResolver = activeVersionResolver;
+        this.credentialCipher = credentialCipher;
     }
 
     /** 兼容历史单测构造（未传缓存失效器时仅更新 DB 回收站标记）。 */
@@ -131,9 +135,11 @@ public class ExtSourceService {
                      ConnectorRouter connectorRouter,
                      BizIdGenerator bizIdGenerator,
                      KbProperties properties,
-                     KbMetrics kbMetrics) {
+                     KbMetrics kbMetrics,
+                     CredentialCipher credentialCipher) {
         this(extSourceMapper, extSourceItemMapper, documentMapper, documentService,
-                knowledgeBaseService, connectorRouter, bizIdGenerator, properties, kbMetrics, null);
+                knowledgeBaseService, connectorRouter, bizIdGenerator, properties, kbMetrics, null,
+                credentialCipher);
     }
 
     /**
@@ -161,7 +167,7 @@ public class ExtSourceService {
         source.setBucket(command.bucket());
         source.setPrefix(command.prefix());
         source.setAccessKey(command.accessKey());
-        source.setSecretKey(command.secretKey());
+        source.setSecretKey(credentialCipher.encrypt(command.secretKey()));
         source.setSyncEnabled(Boolean.FALSE.equals(command.syncEnabled()) ? SYNC_OFF : SYNC_ON);
         extSourceMapper.insert(source);
         log.info("ext source registered, sourceId={}, kbId={}, type={}, bucket={}",
@@ -228,7 +234,7 @@ public class ExtSourceService {
         ExtSource source = require(sourceId);
         ExternalConnector connector = connectorRouter.resolve(source.getSourceType());
         String effectiveSecret = command.secretKey() == null || command.secretKey().isBlank()
-                ? source.getSecretKey() : command.secretKey();
+                ? credentialCipher.decrypt(source.getSecretKey()) : command.secretKey();
         connector.validateConfig(configOf(command, effectiveSecret));
         if (!source.getName().equals(command.name())) {
             requireNameFree(source.getKbId(), command.name(), source.getId());
@@ -240,7 +246,7 @@ public class ExtSourceService {
         source.setPrefix(command.prefix());
         source.setAccessKey(command.accessKey());
         if (command.secretKey() != null && !command.secretKey().isBlank()) {
-            source.setSecretKey(command.secretKey());
+            source.setSecretKey(credentialCipher.encrypt(command.secretKey()));
         }
         if (command.syncEnabled() != null) {
             source.setSyncEnabled(command.syncEnabled() ? SYNC_ON : SYNC_OFF);
@@ -669,7 +675,7 @@ public class ExtSourceService {
                 source.getBucket(),
                 source.getPrefix(),
                 source.getAccessKey(),
-                source.getSecretKey(),
+                credentialCipher.decrypt(source.getSecretKey()),
                 maxObjectsPerSource(),
                 properties.getExtSource().getFetchTimeoutMs(),
                 maxContentBytes());

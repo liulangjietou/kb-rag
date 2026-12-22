@@ -1,5 +1,6 @@
 package io.kbrag.app.extsource;
 
+import io.kbrag.app.security.CredentialCipher;
 import io.kbrag.app.document.DocumentService;
 import io.kbrag.app.document.UploadOutcome;
 import io.kbrag.app.index.ActiveVersionResolver;
@@ -43,7 +44,8 @@ class ExtSourceHealthTest {
         KnowledgeBase base = new KnowledgeBase(); base.setKbId("kb_one"); base.setTenantId("tenant_one");
         when(bases.find("kb_one")).thenReturn(base);
         service = new ExtSourceService(mapper, items, mock(DocumentMapper.class), documents, bases, router,
-                mock(BizIdGenerator.class), properties, mock(KbMetrics.class));
+                mock(BizIdGenerator.class), properties, mock(KbMetrics.class),
+                new CredentialCipher(new KbProperties()));
         source.setId(1L); source.setSourceId("source_one"); source.setKbId("kb_one"); source.setSourceType("s3");
         when(connector.testConnection(any())).thenReturn(HealthStatus.up("ok"));
     }
@@ -100,7 +102,8 @@ class ExtSourceHealthTest {
         when(bases.find("kb_one")).thenReturn(base);
         properties.getExtSource().setTrashOnVanished(true);
         ExtSourceService svc = new ExtSourceService(mapper, items, docMapper, documents, bases, router,
-                mock(BizIdGenerator.class), properties, mock(KbMetrics.class), resolver);
+                mock(BizIdGenerator.class), properties, mock(KbMetrics.class), resolver,
+                new CredentialCipher(new KbProperties()));
 
         ExtSourceItem existing = new ExtSourceItem();
         existing.setId(9L);

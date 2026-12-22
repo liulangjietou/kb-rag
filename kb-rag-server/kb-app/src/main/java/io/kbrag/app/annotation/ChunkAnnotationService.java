@@ -14,6 +14,7 @@ import io.kbrag.domain.mapper.ChunkMapper;
 import io.kbrag.domain.model.ParentChildParams;
 import io.kbrag.domain.model.SplitChunk;
 import io.kbrag.domain.model.SplitParams;
+import io.kbrag.domain.port.VersionPinChecker;
 import io.kbrag.domain.service.BizIdGenerator;
 import io.kbrag.domain.service.ChunkTextHasher;
 import io.kbrag.domain.service.TextSplitter;
@@ -22,6 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -35,8 +37,9 @@ import java.util.Set;
 /**
  * The four manual chunk operations, all running the same change pipeline.
  *
- * <p><b>Pipeline order: MySQL, then embedding, then both engines.</b> MySQL is the fact source, so it
- * moves first and the engines follow. New engine documents are written inside the transaction while the
+ * <p><b>Pipeline order: embedding, then MySQL, then both engines.</b> The embedding is a remote model call
+ * and runs before the transaction opens, so a slow provider holds neither a connection nor a row lock.
+ * MySQL is the fact source, so it moves before the engines. New engine documents are written inside the transaction while the
  * removal of superseded ones is deferred to after the commit: writing twice is a duplicate for a few
  * seconds, whereas deleting before a rollback leaves a hole no compensation scan can see, because a
  * restored row still claims to be synchronised.
@@ -52,6 +55,10 @@ import java.util.Set;
  * engines would make the same text match twice and score passages of very different lengths against
  * each other. Merging or splitting a parent re-cuts its children, which is the only way the child level
  * stays a partition of the parent text after its boundaries moved.
+ *
+ * <p><b>发布快照与人工操作的边界（M6 契约第 7 条）。</b>快照按分片 id 回 MySQL 取正文，因此内容性操作不能
+ * 改写被已发布版本引用的行：合并、拆分本来就写新行、软删旧行；编辑在版本被引用时也走同一条路。禁用则相反，
+ * 它是全局质量止血，必须传到同一文档中已经换代、但仍被快照引用的同文分片。
  *
  * @author owlzhangfq@gmail.com
  */
@@ -83,15 +90,19 @@ public class ChunkAnnotationService {
     private final AnnotationRecorder annotationRecorder;
     private final BizIdGenerator bizIdGenerator;
     private final TextSplitter textSplitter;
+    private final VersionPinChecker versionPinChecker;
+    private final TransactionOperations transactionOperations;
 
     /**
-     * Replaces the text of a chunk in place.
+     * Replaces the text of a chunk.
+     *
+     * <p>所在版本没有被已发布的应用版本引用时原地修改；被引用时写入新的分片行并软删旧行，返回值的
+     * {@code chunkId} 随之变化，已发布版本继续返回发布时的正文。
      *
      * @param chunkId chunk business id
      * @param content new text
-     * @return updated chunk
+     * @return chunk now carrying the new text
      */
-    @Transactional(rollbackFor = Exception.class)
     public Chunk edit(String chunkId, String content) {
         Chunk chunk = require(chunkId);
         String newHash = chunkTextHasher.hash(content);
@@ -107,21 +118,98 @@ public class ChunkAnnotationService {
         payload.put(AnnotationPayloadKeys.BEFORE_HASH, chunk.getChunkTextHash());
 
         List<Chunk> children = childrenOf(chunkId);
+        if (versionPinChecker.pinnedVersionIds(chunk.getDocId()).contains(chunk.getDocumentVersionId())) {
+            return editAsNewGeneration(chunk, children, content, newHash, payload);
+        }
         boolean indexable = CollectionUtils.isEmpty(children);
         chunk.setContent(content);
         chunk.setChunkTextHash(newHash);
-        chunk.setEmbeddingStatus(indexable && chunkEmbedder.isConfigured()
-                ? EmbeddingStatus.PENDING : EmbeddingStatus.SKIPPED);
-        chunkMapper.updateById(chunk);
-        invalidateParentOffsets(chunk, children);
-
-        if (indexable) {
-            chunkIndexWriter.write(chunk.getKbId(), List.of(chunk), chunkEmbedder.embed(List.of(chunk)));
-        } else {
-            log.info("edited chunk is a parent and stays out of the engines, chunkId={}", chunkId);
-        }
-        annotationRecorder.record(chunk, AnnotationType.EDIT, newHash, payload);
+        chunk.setEmbeddingStatus(initialStatus(indexable));
+        Map<String, float[]> vectors = indexable ? chunkEmbedder.embed(List.of(chunk)) : Map.of();
+        transactionOperations.executeWithoutResult(status -> {
+            chunkMapper.updateById(chunk);
+            invalidateParentOffsets(chunk, children);
+            if (indexable) {
+                chunkIndexWriter.write(chunk.getKbId(), List.of(chunk), vectors);
+            } else {
+                log.info("edited chunk is a parent and stays out of the engines, chunkId={}", chunkId);
+            }
+            annotationRecorder.record(chunk, AnnotationType.EDIT, newHash, payload);
+        });
         return chunk;
+    }
+
+    /**
+     * 以「写新行、软删旧行」的方式完成编辑，保留已发布版本引用的正文。
+     *
+     * <p>编辑父分片时子分片必须一起换代：快照命中的是子分片，再顺着 {@code parentId} 取父分片正文，
+     * 如果旧子分片改指新的父分片，快照返回的就是改后的内容了。
+     *
+     * @param source   被编辑的分片
+     * @param children 它的子分片，不是父分片时为空
+     * @param content  新正文
+     * @param newHash  新正文的归一化摘要
+     * @param payload  标注明细
+     * @return 携带新正文的分片
+     */
+    private Chunk editAsNewGeneration(Chunk source, List<Chunk> children, String content, String newHash,
+                                      Map<String, Object> payload) {
+        boolean parentLevel = CollectionUtils.isNotEmpty(children);
+        // 正文已变，父子两级的偏移都不再可信，新行一律不带偏移，与原地编辑时清空偏移的语义一致。
+        Chunk replacement = successorOf(source, source.getParentId(), !parentLevel);
+        replacement.setContent(content);
+        replacement.setChunkTextHash(newHash);
+        List<Chunk> successors = new ArrayList<>(children.size());
+        for (Chunk child : children) {
+            successors.add(successorOf(child, replacement.getChunkId(), true));
+        }
+        List<Chunk> indexed = parentLevel ? successors : List.of(replacement);
+        Map<String, float[]> vectors = chunkEmbedder.embed(indexed);
+
+        List<String> supersededIds = new ArrayList<>(children.stream().map(Chunk::getChunkId).toList());
+        supersededIds.add(source.getChunkId());
+        payload.put(AnnotationPayloadKeys.SOURCE_CHUNK_IDS, List.of(source.getChunkId()));
+        payload.put(AnnotationPayloadKeys.RESULT_CHUNK_IDS, List.of(replacement.getChunkId()));
+        transactionOperations.executeWithoutResult(status -> {
+            chunkMapper.insert(replacement);
+            successors.forEach(chunkMapper::insert);
+            chunkIndexWriter.write(source.getKbId(), indexed, vectors);
+            removeChunks(source.getKbId(), supersededIds);
+            annotationRecorder.record(replacement, AnnotationType.EDIT, newHash, payload);
+        });
+        log.info("chunk edited as a new row because a release references its version, versionId={}, chunkId={}, "
+                        + "replacementChunkId={}, children={}", source.getDocumentVersionId(),
+                source.getChunkId(), replacement.getChunkId(), successors.size());
+        return replacement;
+    }
+
+    /**
+     * 复制一行分片作为它的下一代。
+     *
+     * @param source    原分片
+     * @param parentId  新行所属的父分片
+     * @param indexable 新行是否进入检索引擎
+     * @return 尚未入库的新行
+     */
+    private Chunk successorOf(Chunk source, String parentId, boolean indexable) {
+        Chunk successor = new Chunk();
+        successor.setChunkId(bizIdGenerator.chunkId());
+        successor.setKbId(source.getKbId());
+        successor.setDocId(source.getDocId());
+        successor.setDocumentVersionId(source.getDocumentVersionId());
+        successor.setContent(source.getContent());
+        successor.setChunkTextHash(source.getChunkTextHash());
+        successor.setParentId(parentId);
+        successor.setSeq(source.getSeq());
+        successor.setChunkType(source.getChunkType());
+        successor.setEnabled(source.getEnabled());
+        successor.setMetadata(source.getMetadata());
+        successor.setEmbeddingStatus(initialStatus(indexable));
+        return successor;
+    }
+
+    private EmbeddingStatus initialStatus(boolean indexable) {
+        return indexable && chunkEmbedder.isConfigured() ? EmbeddingStatus.PENDING : EmbeddingStatus.SKIPPED;
     }
 
     /**
@@ -161,8 +249,10 @@ public class ChunkAnnotationService {
             changed.add(child.getChunkId());
             cascaded.add(child.getChunkId());
         }
-        if (CollectionUtils.isNotEmpty(changed)) {
-            chunkIndexWriter.syncEnabled(chunk.getKbId(), changed, enabled);
+        List<String> engineIds = new ArrayList<>(changed);
+        engineIds.addAll(toggleSupersededTwins(chunk, children, flag));
+        if (CollectionUtils.isNotEmpty(engineIds)) {
+            chunkIndexWriter.syncEnabled(chunk.getKbId(), engineIds, enabled);
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put(AnnotationPayloadKeys.ENABLED, enabled);
@@ -170,9 +260,40 @@ public class ChunkAnnotationService {
         payload.put(AnnotationPayloadKeys.EXCERPT, annotationRecorder.excerpt(chunk.getContent()));
         annotationRecorder.record(chunk, AnnotationType.TOGGLE,
                 chunk.getChunkTextHash() + DISCRIMINATOR_SEPARATOR + enabled, payload);
-        log.info("chunk retrieval switch changed, chunkId={}, enabled={}, changed={}, cascadedChildren={}",
-                chunkId, enabled, changed.size(), cascaded.size());
+        log.info("chunk retrieval switch changed, chunkId={}, enabled={}, changed={}, cascadedChildren={}, "
+                        + "supersededTwins={}", chunkId, enabled, changed.size(), cascaded.size(),
+                engineIds.size() - changed.size());
         return changed;
+    }
+
+    /**
+     * 把检索开关同步到同一文档中已经换代的同文分片。
+     *
+     * <p>重建、编辑或上传新版本之后，已发布版本的快照仍引用旧的分片 id。只改当前这一行的话，运营人员
+     * 看到分片已禁用，线上应用却还在返回同一段内容。
+     *
+     * @param chunk    被操作的分片
+     * @param children 它的子分片
+     * @param flag     新的开关值
+     * @return 开关实际发生变化的旧分片 id
+     */
+    private List<String> toggleSupersededTwins(Chunk chunk, List<Chunk> children, int flag) {
+        Set<String> hashes = new LinkedHashSet<>();
+        hashes.add(chunk.getChunkTextHash());
+        children.forEach(child -> hashes.add(child.getChunkTextHash()));
+        hashes.remove(null);
+        if (hashes.isEmpty()) {
+            return List.of();
+        }
+        List<Chunk> twins = chunkMapper.selectSupersededTwins(chunk.getDocId(), chunk.getDocumentVersionId(),
+                        hashes).stream()
+                .filter(twin -> !Objects.equals(twin.getEnabled(), flag))
+                .toList();
+        if (twins.isEmpty()) {
+            return List.of();
+        }
+        chunkMapper.updateEnabledOfRetained(twins.stream().map(Chunk::getId).toList(), flag);
+        return twins.stream().map(Chunk::getChunkId).toList();
     }
 
     /**
@@ -181,7 +302,6 @@ public class ChunkAnnotationService {
      * @param chunkIds chunks to merge, at least two
      * @return chunk the merge produced
      */
-    @Transactional(rollbackFor = Exception.class)
     public Chunk merge(List<String> chunkIds) {
         List<Chunk> sources = requireMergeable(chunkIds);
         Chunk first = sources.get(0);
@@ -207,28 +327,29 @@ public class ChunkAnnotationService {
         merged.setEnabled(sources.stream().anyMatch(source -> Objects.equals(source.getEnabled(), ENABLED))
                 ? ENABLED : DISABLED);
         merged.setMetadata(first.getMetadata());
-        boolean embeddable = !parentLevel && chunkEmbedder.isConfigured();
-        merged.setEmbeddingStatus(embeddable ? EmbeddingStatus.PENDING : EmbeddingStatus.SKIPPED);
-        chunkMapper.insert(merged);
-
-        int recutChildren = 0;
-        if (parentLevel) {
-            recutChildren = recutChildren(merged, children);
-        } else {
-            chunkIndexWriter.write(merged.getKbId(), List.of(merged), chunkEmbedder.embed(List.of(merged)));
-        }
-        removeChunks(first.getKbId(), chunkIds);
+        merged.setEmbeddingStatus(initialStatus(!parentLevel));
+        List<Chunk> recut = parentLevel ? recutChildren(merged) : List.of();
+        List<Chunk> indexed = parentLevel ? recut : List.of(merged);
+        Map<String, float[]> vectors = chunkEmbedder.embed(indexed);
+        List<String> supersededIds = new ArrayList<>(chunkIds);
+        children.forEach(child -> supersededIds.add(child.getChunkId()));
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put(AnnotationPayloadKeys.SOURCE_CHUNK_IDS, chunkIds);
         payload.put(AnnotationPayloadKeys.RESULT_CHUNK_IDS, List.of(merged.getChunkId()));
         payload.put(AnnotationPayloadKeys.EXCERPT, annotationRecorder.excerpt(content));
-        payload.put(AnnotationPayloadKeys.RECUT_CHILD_COUNT, recutChildren);
-        annotationRecorder.record(merged, first.getChunkId(), AnnotationType.MERGE,
-                merged.getChunkTextHash(), payload);
+        payload.put(AnnotationPayloadKeys.RECUT_CHILD_COUNT, recut.size());
+        transactionOperations.executeWithoutResult(status -> {
+            chunkMapper.insert(merged);
+            recut.forEach(chunkMapper::insert);
+            writeToEngines(merged.getKbId(), indexed, vectors);
+            removeChunks(first.getKbId(), supersededIds);
+            annotationRecorder.record(merged, first.getChunkId(), AnnotationType.MERGE,
+                    merged.getChunkTextHash(), payload);
+        });
         log.info("chunks merged, docId={}, versionId={}, sources={}, mergedChunkId={}, recutChildren={}",
                 first.getDocId(), first.getDocumentVersionId(), chunkIds.size(), merged.getChunkId(),
-                recutChildren);
+                recut.size());
         return merged;
     }
 
@@ -239,7 +360,6 @@ public class ChunkAnnotationService {
      * @param offsets character offsets to cut at, strictly ascending and inside the text
      * @return chunks the split produced, in order
      */
-    @Transactional(rollbackFor = Exception.class)
     public List<Chunk> split(String chunkId, List<Integer> offsets) {
         Chunk source = require(chunkId);
         requireSplittable(source, offsets);
@@ -247,10 +367,6 @@ public class ChunkAnnotationService {
         boolean parentLevel = CollectionUtils.isNotEmpty(children);
 
         List<String> parts = cut(source.getContent(), offsets);
-        // The order column is an integer, so the parts cannot be numbered between the neighbours of the
-        // source; the tail of the version is shifted instead, which keeps the ordering total and stable.
-        shiftFollowingSeq(source, parts.size() - 1);
-
         List<Chunk> produced = new ArrayList<>(parts.size());
         for (int index = 0; index < parts.size(); index++) {
             Chunk part = new Chunk();
@@ -267,33 +383,38 @@ public class ChunkAnnotationService {
             part.setChunkType(source.getChunkType());
             part.setEnabled(Objects.equals(source.getEnabled(), DISABLED) ? DISABLED : ENABLED);
             part.setMetadata(source.getMetadata());
-            part.setEmbeddingStatus(!parentLevel && chunkEmbedder.isConfigured()
-                    ? EmbeddingStatus.PENDING : EmbeddingStatus.SKIPPED);
-            chunkMapper.insert(part);
+            part.setEmbeddingStatus(initialStatus(!parentLevel));
             produced.add(part);
         }
 
-        int recutChildren = 0;
+        List<Chunk> recut = new ArrayList<>();
         if (parentLevel) {
-            for (Chunk part : produced) {
-                recutChildren += recutChildren(part, List.of());
-            }
-            removeChunks(source.getKbId(), children.stream().map(Chunk::getChunkId).toList());
-        } else {
-            chunkIndexWriter.write(source.getKbId(), produced, chunkEmbedder.embed(produced));
+            produced.forEach(part -> recut.addAll(recutChildren(part)));
         }
-        removeChunks(source.getKbId(), List.of(chunkId));
+        List<Chunk> indexed = parentLevel ? recut : produced;
+        Map<String, float[]> vectors = chunkEmbedder.embed(indexed);
+        List<String> supersededIds = new ArrayList<>(children.stream().map(Chunk::getChunkId).toList());
+        supersededIds.add(chunkId);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put(AnnotationPayloadKeys.SPLIT_OFFSETS, offsets);
         payload.put(AnnotationPayloadKeys.RESULT_CHUNK_IDS,
                 produced.stream().map(Chunk::getChunkId).toList());
         payload.put(AnnotationPayloadKeys.EXCERPT, annotationRecorder.excerpt(source.getContent()));
-        payload.put(AnnotationPayloadKeys.RECUT_CHILD_COUNT, recutChildren);
-        annotationRecorder.record(source, AnnotationType.SPLIT,
-                source.getChunkTextHash() + DISCRIMINATOR_SEPARATOR + offsets, payload);
+        payload.put(AnnotationPayloadKeys.RECUT_CHILD_COUNT, recut.size());
+        transactionOperations.executeWithoutResult(status -> {
+            // The order column is an integer, so the parts cannot be numbered between the neighbours of the
+            // source; the tail of the version is shifted instead, which keeps the ordering total and stable.
+            shiftFollowingSeq(source, parts.size() - 1);
+            produced.forEach(chunkMapper::insert);
+            recut.forEach(chunkMapper::insert);
+            writeToEngines(source.getKbId(), indexed, vectors);
+            removeChunks(source.getKbId(), supersededIds);
+            annotationRecorder.record(source, AnnotationType.SPLIT,
+                    source.getChunkTextHash() + DISCRIMINATOR_SEPARATOR + offsets, payload);
+        });
         log.info("chunk split, docId={}, versionId={}, chunkId={}, parts={}, recutChildren={}",
-                source.getDocId(), source.getDocumentVersionId(), chunkId, produced.size(), recutChildren);
+                source.getDocId(), source.getDocumentVersionId(), chunkId, produced.size(), recut.size());
         return produced;
     }
 
@@ -332,18 +453,17 @@ public class ChunkAnnotationService {
     }
 
     /**
-     * Cuts the children of a parent again and indexes them.
+     * Cuts the children of a parent again.
      *
      * <p>Called whenever a parent boundary moves. Re-cutting rather than re-pointing the existing
      * children is what the requirement asks for and what keeps the child level a partition of the parent
      * text produced by the configured child budget; children inherited from two different parents would
      * otherwise carry the lengths of the configuration in force when their old parent was built.
      *
-     * @param parent      parent whose text is cut
-     * @param obsolete    children of the previous generation, removed by the caller when non empty
-     * @return number of children created
+     * @param parent parent whose text is cut
+     * @return children not persisted yet, the caller embeds, stores and indexes them
      */
-    private int recutChildren(Chunk parent, List<Chunk> obsolete) {
+    private List<Chunk> recutChildren(Chunk parent) {
         ParentChildParams params = knowledgeBaseService.indexConfigOf(parent.getKbId())
                 .parentChildOrDisabled();
         List<SplitChunk> parts = textSplitter.split(parent.getContent(),
@@ -361,18 +481,16 @@ public class ChunkAnnotationService {
             child.setSeq(part.getSeq());
             child.setChunkType(parent.getChunkType());
             child.setEnabled(Objects.equals(parent.getEnabled(), DISABLED) ? DISABLED : ENABLED);
-            child.setEmbeddingStatus(chunkEmbedder.isConfigured()
-                    ? EmbeddingStatus.PENDING : EmbeddingStatus.SKIPPED);
-            chunkMapper.insert(child);
+            child.setEmbeddingStatus(initialStatus(true));
             created.add(child);
         }
-        if (CollectionUtils.isNotEmpty(created)) {
-            chunkIndexWriter.write(parent.getKbId(), created, chunkEmbedder.embed(created));
+        return created;
+    }
+
+    private void writeToEngines(String kbId, List<Chunk> chunks, Map<String, float[]> vectors) {
+        if (CollectionUtils.isNotEmpty(chunks)) {
+            chunkIndexWriter.write(kbId, chunks, vectors);
         }
-        if (CollectionUtils.isNotEmpty(obsolete)) {
-            removeChunks(parent.getKbId(), obsolete.stream().map(Chunk::getChunkId).toList());
-        }
-        return created.size();
     }
 
     /**

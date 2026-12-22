@@ -17,6 +17,7 @@ import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -40,11 +41,13 @@ class IndexSyncCompensationServiceTest {
 
     private static final String KB_ID = "kb_test";
     private static final String ES_INDEX = "kb_test_tev4_v1";
+    private static final String MM_INDEX = "kb_test_mm_v1";
     private static final String QDRANT_INDEX = "kb_test_tev4_v1_qdrant";
 
     private ChunkIndexSyncMapper chunkIndexSyncMapper;
     private ChunkMapper chunkMapper;
     private IndexAliasManager indexAliasManager;
+    private MultimodalIndexManager multimodalIndexManager;
     private ChunkIndexWriter chunkIndexWriter;
     private EmbeddingProvider embeddingProvider;
     private KnowledgeBaseService knowledgeBaseService;
@@ -56,6 +59,7 @@ class IndexSyncCompensationServiceTest {
         chunkIndexSyncMapper = mock(ChunkIndexSyncMapper.class);
         chunkMapper = mock(ChunkMapper.class);
         indexAliasManager = mock(IndexAliasManager.class);
+        multimodalIndexManager = mock(MultimodalIndexManager.class);
         chunkIndexWriter = mock(ChunkIndexWriter.class);
         embeddingProvider = mock(EmbeddingProvider.class);
         knowledgeBaseService = mock(KnowledgeBaseService.class);
@@ -65,7 +69,7 @@ class IndexSyncCompensationServiceTest {
         when(knowledgeBaseService.find(KB_ID)).thenReturn(base);
         properties = new KbProperties();
         service = new IndexSyncCompensationService(chunkIndexSyncMapper, chunkMapper, indexAliasManager,
-                chunkIndexWriter, embeddingProvider, knowledgeBaseService, properties);
+                multimodalIndexManager, chunkIndexWriter, embeddingProvider, knowledgeBaseService, properties);
     }
 
     @Test
@@ -148,7 +152,26 @@ class IndexSyncCompensationServiceTest {
     }
 
     @Test
-    void shouldSkipTheGroupWhenNoTargetMatchesTheIndex() {
+    void shouldReplayTheMultimodalIndexFromTheImages() {
+        when(chunkIndexSyncMapper.selectList(any())).thenReturn(List.of(
+                syncRow(1L, "ck_1", MM_INDEX), syncRow(2L, "ck_unreadable", MM_INDEX)));
+        List<Chunk> chunks = List.of(chunk("ck_1"), chunk("ck_unreadable"));
+        when(chunkMapper.selectList(any())).thenReturn(chunks);
+        when(indexAliasManager.resolveTargets(KB_ID)).thenReturn(List.of(
+                new IndexTarget(VectorEngine.ES, ES_INDEX, "kb_test_es", "bm25", false, 0)));
+        when(multimodalIndexManager.currentPhysicalName(KB_ID)).thenReturn(MM_INDEX);
+        when(multimodalIndexManager.replay(KB_ID, chunks)).thenReturn(Set.of("ck_1"));
+
+        assertEquals(1, service.compensate());
+
+        // 正文向量写进多模态索引会得到一个能查但毫无意义的结果，因此绝不能走文本嵌入。
+        verify(embeddingProvider, never()).embed(any());
+        verify(chunkIndexWriter).markFailed("ck_unreadable", MM_INDEX, 1);
+        verify(chunkIndexWriter, never()).markFailed(eq("ck_1"), anyString(), anyInt());
+    }
+
+    @Test
+    void shouldCountAnAttemptWhenNoTargetMatchesTheIndex() {
         when(chunkIndexSyncMapper.selectList(any())).thenReturn(List.of(syncRow(1L, "ck_1", "kb_test_dropped")));
         when(chunkMapper.selectList(any())).thenReturn(List.of(chunk("ck_1")));
         when(indexAliasManager.resolveTargets(KB_ID)).thenReturn(List.of(
@@ -156,7 +179,8 @@ class IndexSyncCompensationServiceTest {
 
         assertEquals(0, service.compensate());
         verify(chunkIndexWriter, never()).writeTarget(any(), any(), any());
-        verify(chunkIndexWriter, never()).markFailed(anyString(), anyString(), anyInt());
+        // 不推进重试次数的话，这一行会永远排在批次最前面，后面的正常记录再也得不到补偿。
+        verify(chunkIndexWriter).markFailed("ck_1", "kb_test_dropped", 1);
     }
 
     @Test

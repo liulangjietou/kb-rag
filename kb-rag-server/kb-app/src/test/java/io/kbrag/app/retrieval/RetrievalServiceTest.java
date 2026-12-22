@@ -9,6 +9,7 @@ import io.kbrag.app.index.EngineChunkCleaner;
 import io.kbrag.app.index.IndexAliasManager;
 import io.kbrag.app.index.MultimodalIndexManager;
 import io.kbrag.app.kb.KnowledgeBaseService;
+import io.kbrag.common.api.ErrorCode;
 import io.kbrag.common.exception.BizException;
 import io.kbrag.common.util.JsonUtil;
 import io.kbrag.domain.config.KbProperties;
@@ -43,12 +44,17 @@ import io.kbrag.domain.service.KbQuotaAllocator;
 import io.kbrag.domain.service.ParentTextRedactor;
 import io.kbrag.domain.service.RrfFusion;
 import io.kbrag.domain.service.WeightedFusion;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -60,6 +66,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -108,6 +115,7 @@ class RetrievalServiceTest {
     private MultimodalEmbeddingProvider multimodalEmbeddingProvider;
     private VisionProvider visionProvider;
     private RetrievalService retrievalService;
+    private final ExecutorService recallExecutor = Executors.newFixedThreadPool(2);
 
     @BeforeEach
     void setUp() {
@@ -181,7 +189,119 @@ class RetrievalServiceTest {
                 new RetrievalNodeAssembler(chunkMapper, scoreThresholdPolicy, new ParentTextRedactor(),
                         objectStorage, properties),
                 engineChunkCleaner,
-                new RetrievalDegradeMonitor(properties), properties);
+                new RetrievalDegradeMonitor(properties), properties, recallExecutor);
+    }
+
+    @AfterEach
+    void tearDown() {
+        recallExecutor.shutdownNow();
+    }
+
+    @Test
+    void shouldAnswerFromBm25WhenTheEmbeddingServiceFails() {
+        givenDualRoute();
+        when(embeddingProvider.embed(anyList())).thenThrow(new IllegalStateException("embedding is down"));
+        when(chunkMapper.selectList(any())).thenReturn(List.of(chunk("ck_1", "first chunk", null)));
+
+        SearchOutcome outcome = retrievalService.search(KB_ID, command().build());
+
+        assertEquals(List.of("ck_1"), outcome.getNodes().stream().map(RetrievalNodeView::getChunkId).toList());
+        assertEquals(List.of(DegradedReason.VECTOR_ROUTE_UNAVAILABLE.code()), outcome.getDegraded());
+        verify(vectorStore, never()).search(anyString(), any());
+    }
+
+    @Test
+    void shouldNotHideAnEmbeddingFailureThatLeavesNoRouteOrWouldFalsifyAMeasurement() {
+        givenDualRoute();
+        when(embeddingProvider.embed(anyList())).thenThrow(new IllegalStateException("embedding is down"));
+
+        // 只要向量路时降级等于什么都没搜；离线评测降级则会把单路结果记成双路指标。
+        assertThrows(IllegalStateException.class, () -> retrievalService.search(KB_ID,
+                command().bm25RouteEnabled(false).build()));
+        assertThrows(IllegalStateException.class, () -> OfflineExecutionContext.runOffline(
+                () -> retrievalService.search(KB_ID, command().build())));
+    }
+
+    @Test
+    void shouldKeepRejectingASearchWhoseTenantRanOutOfModelQuota() {
+        givenDualRoute();
+        when(embeddingProvider.embed(anyList()))
+                .thenThrow(new BizException(ErrorCode.MODEL_QUOTA_EXCEEDED, "quota exceeded"));
+
+        BizException failure = assertThrows(BizException.class,
+                () -> retrievalService.search(KB_ID, command().build()));
+
+        assertEquals(ErrorCode.MODEL_QUOTA_EXCEEDED, failure.getErrorCode());
+    }
+
+    @Test
+    void shouldAnswerFromTheRemainingRouteWhenOneEngineFails() {
+        givenDualRoute();
+        when(chunkMapper.selectList(any())).thenReturn(List.of(
+                chunk("ck_1", "first chunk", null), chunk("ck_2", "second chunk", null)));
+        when(vectorStore.search(anyString(), any())).thenThrow(new IllegalStateException("qdrant is down"));
+
+        SearchOutcome outcome = retrievalService.search(KB_ID, command().scoreThreshold(0.9d).build());
+
+        // 剩下的候选没有余弦分，继续套用绝对阈值会把它们全部删掉，所以阈值要一并停用。
+        assertFalse(outcome.getNodes().isEmpty());
+        assertEquals(List.of(DegradedReason.VECTOR_ROUTE_UNAVAILABLE.code(),
+                DegradedReason.THRESHOLD_INACTIVE.code()), outcome.getDegraded());
+
+        when(fulltextStore.searchBm25(anyString(), any())).thenThrow(new IllegalStateException("es is down"));
+        assertThrows(IllegalStateException.class, () -> retrievalService.search(KB_ID, command().build()));
+    }
+
+    @Test
+    void shouldReportTheBm25RouteWhenOnlyTheVectorEngineAnswers() {
+        givenDualRoute();
+        when(chunkMapper.selectList(any())).thenReturn(List.of(
+                chunk("ck_1", "first chunk", null), chunk("ck_2", "second chunk", null)));
+        when(fulltextStore.searchBm25(anyString(), any())).thenThrow(new IllegalStateException("es is down"));
+
+        SearchOutcome outcome = retrievalService.search(KB_ID, command().build());
+
+        assertFalse(outcome.getNodes().isEmpty());
+        assertEquals(List.of(DegradedReason.BM25_ROUTE_UNAVAILABLE.code()), outcome.getDegraded());
+    }
+
+    @Test
+    void shouldRecallSeveralBasesConcurrentlyAndKeepTheBusinessErrorOfAWorker() {
+        givenTwoBases();
+        when(embeddingProvider.isConfigured()).thenReturn(false);
+        when(chunkMapper.selectList(any())).thenReturn(List.of(chunk("ck_a", "text a", null)));
+        CountDownLatch bothRunning = new CountDownLatch(2);
+        when(fulltextStore.searchBm25(anyString(), any())).thenAnswer(invocation -> {
+            bothRunning.countDown();
+            // 串行召回时第二个库永远不会开始，这里就会等到超时。
+            assertTrue(bothRunning.await(5, TimeUnit.SECONDS));
+            return List.of(new ScoredChunk("ck_a", 3.0d, RetrievalSource.BM25));
+        });
+
+        assertFalse(retrievalService.search(twoRefs(1, 1), command().build()).getNodes().isEmpty());
+
+        doThrow(BizException.notFound("index gone")).when(fulltextStore)
+                .searchBm25(eq(FULLTEXT_ALIAS_2), any());
+        BizException failure = assertThrows(BizException.class,
+                () -> retrievalService.search(twoRefs(1, 1), command().build()));
+        assertEquals(ErrorCode.NOT_FOUND, failure.getErrorCode());
+    }
+
+    @Test
+    void shouldTranscribeTheAttachedImagesForAReleasedVersion() {
+        givenSnapshotIndexPresent();
+        when(embeddingProvider.isConfigured()).thenReturn(false);
+        when(multimodalIndexManager.multimodalAlias(eq(KB_ID), any())).thenReturn("kb_test_mm");
+        when(multimodalEmbeddingProvider.isConfigured()).thenReturn(true);
+        when(visionProvider.isConfigured()).thenReturn(true);
+        when(visionProvider.describeImage(any(), anyString())).thenReturn("一张发票的照片");
+
+        retrievalService.search(KB_ID, snapshotCommand().images(List.of(image())).build());
+
+        // 快照没有多模态副本，图片必须转写成文字，否则发布版会静默忽略用户上传的图片。
+        verify(visionProvider).describeImage(any(), anyString());
+        verify(vectorStore, never()).search(eq("kb_test_mm"), any());
+        verify(multimodalEmbeddingProvider, never()).embedImages(anyList());
     }
 
     @Test
@@ -461,7 +581,8 @@ class RetrievalServiceTest {
                 .thenReturn(List.of(
                         chunk("ck_child_a", "first passage", "ck_parent"),
                         chunk("ck_child_b", "second passage", "ck_parent")))
-                .thenReturn(List.of())
+                .thenReturn(List.of());
+        when(chunkMapper.selectRetainedByChunkIds(List.of("ck_parent")))
                 .thenReturn(List.of(chunk("ck_parent", "the whole section", null)));
 
         SearchOutcome outcome = retrievalService.search(KB_ID, command().build());
@@ -812,7 +933,7 @@ class RetrievalServiceTest {
         givenSnapshotIndexPresent();
         when(fulltextStore.searchBm25(eq(SNAPSHOT_INDEX), any()))
                 .thenReturn(List.of(new ScoredChunk("ck_frozen", 7.5d, RetrievalSource.BM25)));
-        when(chunkMapper.selectList(any()))
+        when(chunkMapper.selectRetainedByChunkIds(anyList()))
                 .thenReturn(List.of(chunk("ck_frozen", "corpus as released", null)));
 
         SearchOutcome outcome = retrievalService.search(KB_ID, snapshotCommand().build());
@@ -872,18 +993,44 @@ class RetrievalServiceTest {
         when(fulltextStore.searchBm25(eq(SNAPSHOT_INDEX), any())).thenReturn(List.of(
                 new ScoredChunk("ck_live", 9.0d, RetrievalSource.BM25),
                 new ScoredChunk("ck_gone", 8.0d, RetrievalSource.BM25)));
-        when(chunkMapper.selectList(any())).thenReturn(List.of(chunk("ck_live", "still here", null)));
+        when(chunkMapper.selectRetainedByChunkIds(anyList()))
+                .thenReturn(List.of(chunk("ck_live", "still here", null)));
 
         SearchOutcome outcome = retrievalService.search(KB_ID, snapshotCommand().build());
 
-        // A snapshot legitimately holds chunks MySQL no longer has - merged, split or cleaned up after the
-        // release. Repairing by chunk id would delete those ids from the live indexes on the strength of what
+        // A snapshot legitimately holds chunks of a document deleted after the release. Repairing by chunk id would delete those ids from the live indexes on the strength of what
         // an old snapshot contains, which is data loss in an index nobody searched.
         assertEquals(List.of("ck_live"),
                 outcome.getNodes().stream().map(RetrievalNodeView::getChunkId).toList());
         verify(engineChunkCleaner, never()).removeAsync(anyString(), anyList());
     }
 
+
+    @Test
+    void shouldAnswerFromTheReleasedTextAfterTheVersionWasRebuilt() {
+        when(embeddingProvider.isConfigured()).thenReturn(false);
+        KbIndexConfig config = indexConfig(true);
+        config.setHideParentWithDisabledChild(false);
+        when(knowledgeBaseService.indexConfigOf(any(KnowledgeBase.class))).thenReturn(config);
+        givenSnapshotIndexPresent();
+        when(fulltextStore.searchBm25(eq(SNAPSHOT_INDEX), any()))
+                .thenReturn(List.of(new ScoredChunk("ck_retired", 7.5d, RetrievalSource.BM25)));
+        // 重建把发布时的父子分片全部软删，普通查询因此一行也读不到，只有保留行读取还能找到它们。
+        when(chunkMapper.selectList(any())).thenReturn(List.of());
+        when(chunkMapper.selectRetainedByChunkIds(List.of("ck_retired")))
+                .thenReturn(List.of(chunk("ck_retired", "丁戊", PARENT_ID)));
+        when(chunkMapper.selectRetainedByChunkIds(List.of(PARENT_ID)))
+                .thenReturn(List.of(chunk(PARENT_ID, PARENT_TEXT, null)));
+        when(chunkMapper.selectRetainedDisabledChildren(List.of(PARENT_ID)))
+                .thenReturn(List.of(disabledChild("ck_retired_off", 2, 5)));
+
+        SearchOutcome outcome = retrievalService.search(KB_ID, snapshotCommand().build());
+
+        assertEquals(1, outcome.getNodes().size());
+        RetrievalNodeView node = outcome.getNodes().get(0);
+        assertEquals("甲乙" + ParentTextRedactor.REDACTION_MARK + "己庚辛", node.getContent());
+        assertEquals(List.of("ck_retired_off"), node.getMetadata().get("disabled_child_ids"));
+    }
 
     @Test
     void shouldFuseTheGraphRouteAsTheThirdRouteOfTheInBaseRanking() {
@@ -954,22 +1101,19 @@ class RetrievalServiceTest {
     }
 
     @Test
-    void shouldRunGraphRouteScopedToFrozenVersionsOnASnapshotContext() {
+    void shouldKeepTheGraphRouteOffOnTheSnapshotPathWithoutReportingADegradation() {
         givenGraphEnabledBase();
         when(embeddingProvider.isConfigured()).thenReturn(false);
         givenSnapshotIndexPresent();
         when(fulltextStore.searchBm25(eq(SNAPSHOT_INDEX), any()))
                 .thenReturn(List.of(new ScoredChunk("ck_frozen", 7.5d, RetrievalSource.BM25)));
-        when(graphRetrievalService.recall(anyString(), any(), anyInt()))
-                .thenReturn(GraphRouteOutcome.skipped());
-        when(chunkMapper.selectList(any()))
+        when(chunkMapper.selectRetainedByChunkIds(anyList()))
                 .thenReturn(List.of(chunk("ck_frozen", "corpus as released", null)));
 
         SearchOutcome outcome = retrievalService.search(KB_ID, snapshotCommand().build());
 
-        ArgumentCaptor<RetrievalFilter> filterCaptor = ArgumentCaptor.forClass(RetrievalFilter.class);
-        verify(graphRetrievalService).recall(eq("knowledge"), filterCaptor.capture(), eq(50));
-        assertEquals(List.of(FROZEN_VERSION_ID), filterCaptor.getValue().getDocumentVersionIds());
+        // 图谱描述的是当前语料。版本重建后版本号不变、分片已换代，只按冻结版本号过滤仍会混入新内容。
+        verify(graphRetrievalService, never()).recall(anyString(), any(), anyInt());
         assertFalse(outcome.getDegraded().contains(DegradedReason.GRAPH_ROUTE_UNAVAILABLE.code()));
         assertEquals(List.of("ck_frozen"),
                 outcome.getNodes().stream().map(RetrievalNodeView::getChunkId).toList());
@@ -1056,8 +1200,8 @@ class RetrievalServiceTest {
     /**
      * One recalled child under a parent, with the disabled siblings the fact source holds.
      *
-     * <p>The three consecutive answers mirror the three reads the pipeline performs: the fact source rows
-     * of the candidates, the disabled children of the returned parents, and the parent rows themselves.
+     * <p>The answers mirror the three reads the pipeline performs: the fact source rows of the candidates,
+     * the disabled children of the returned parents, and the parent rows themselves.
      *
      * @param disabled disabled children of the parent, possibly none
      */
@@ -1068,8 +1212,8 @@ class RetrievalServiceTest {
         Chunk parent = chunk(PARENT_ID, PARENT_TEXT, null);
         when(chunkMapper.selectList(any()))
                 .thenReturn(List.of(chunk("ck_hit", "丁戊", PARENT_ID)))
-                .thenReturn(List.of(disabled))
-                .thenReturn(List.of(parent));
+                .thenReturn(List.of(disabled));
+        when(chunkMapper.selectRetainedByChunkIds(List.of(PARENT_ID))).thenReturn(List.of(parent));
     }
 
     /**

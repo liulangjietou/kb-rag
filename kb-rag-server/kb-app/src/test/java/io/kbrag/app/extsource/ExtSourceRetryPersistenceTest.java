@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 import com.baomidou.mybatisplus.core.config.GlobalConfig;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
+import io.kbrag.app.security.CredentialCipher;
 import io.kbrag.app.document.DocumentService;
 import io.kbrag.app.document.UploadOutcome;
 import io.kbrag.app.kb.KnowledgeBaseService;
@@ -102,7 +103,8 @@ class ExtSourceRetryPersistenceTest {
                     .thenReturn(new UploadOutcome(document, "dv_one", "v1", true, null));
             var service = new ExtSourceService(sources, session.getMapper(ExtSourceItemMapper.class),
                     mock(DocumentMapper.class), documents, bases, router, mock(BizIdGenerator.class),
-                    new KbProperties(), mock(KbMetrics.class));
+                    new KbProperties(), mock(KbMetrics.class),
+                new CredentialCipher(new KbProperties()));
             var filtered = service.listItems("source_one", 1, 1, true);
             assertEquals(1, filtered.getTotal()); assertEquals("object1.md", filtered.getRecords().get(0).getObjectKey());
             assertEquals(2, service.listItems("source_one", 1, 1).getTotal());

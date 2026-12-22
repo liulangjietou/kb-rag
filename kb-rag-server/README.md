@@ -208,7 +208,7 @@ mvn -B -ntp -DskipTests package
 java -jar kb-api/target/kb-rag-server.jar
 ```
 
-启动时 Flyway 自动执行迁移（当前 V1–V34，60 张业务表）。数据库中没有管理员账号时会创建 `admin` 并把随机密码打印到启动日志（只打印一次），首次登录强制改密。
+启动时 Flyway 自动执行迁移（当前 V1–V37，60 张业务表）。数据库中没有管理员账号时会创建 `admin` 并把随机密码打印到启动日志（只打印一次），首次登录强制改密。
 
 跑测试：
 
@@ -221,9 +221,34 @@ mvn -B -ntp -pl kb-infrastructure -am test -Dgroups=browser # 需预装 Playwrig
 基础测试不依赖外部中间件，可离线执行；`browser` 标签用例会启动真实 Chromium，需在具备浏览器的环境中单独执行。
 CI 配置见仓库根目录 `../.github/workflows/ci.yml`（Temurin 17）。
 
+检索适配器另有针对真实引擎的用例，默认跳过。它们会删除自己创建的索引，请指向可丢弃的实例：
+
+```bash
+QDRANT_IT=true QDRANT_IT_URI=http://127.0.0.1:6333 ES_IT=true ES_IT_URI=http://127.0.0.1:9200 \
+  mvn -B -ntp test -pl kb-infrastructure -am -Dtest='QdrantVectorStoreIT,EsSearchStoreIT' -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+### 容器镜像
+
+```bash
+docker build -t kb-rag-server .
+```
+
+镜像以非 root 用户运行，不含 Chromium，因此默认关闭 JS 渲染（`WEB_IMPORT_RENDER_ENABLED=false`），相关来源退回静态抓取。
+与中间件同机部署时加入 compose 的网络，并把地址改成容器名：
+
+```bash
+docker run -d --name kb-rag-server --network kb-rag-net --env-file ../kb-rag-deploy/.env \
+  -e MYSQL_HOST=kb-rag-mysql -e MYSQL_PORT=3306 -e ES_URI=http://kb-rag-es:9200 \
+  -e MINIO_ENDPOINT=http://kb-rag-minio:9000 -e PARSER_BASE_URL=http://kb-rag-parser:20001 \
+  kb-rag-server
+```
+
+预签名图片链接使用 `MINIO_ENDPOINT` 的地址，浏览器必须能访问到它；只在容器网络内可达时，图片无法在管理台显示。
+
 ## 接口
 
-接口清单不在本文件维护，以 OpenAPI 契约为准：`kb-rag-deploy/docs/openapi/kb-server.yaml`（2026-11-27 实测 189 条路径 / 240 个操作）。契约先行——改动端点或 DTO 时先改 yaml 再改代码。
+接口清单不在本文件维护，以 OpenAPI 契约为准：`kb-rag-deploy/docs/openapi/kb-server.yaml`（2026-12-22 实测 190 条路径 / 241 个操作）。契约先行——改动端点或 DTO 时先改 yaml 再改代码。
 
 鉴权分两条完全独立的链路，凭据从请求头就开始分家：
 

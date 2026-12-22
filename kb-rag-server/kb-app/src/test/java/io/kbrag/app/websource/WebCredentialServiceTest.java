@@ -1,8 +1,10 @@
 package io.kbrag.app.websource;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import io.kbrag.app.security.CredentialCipher;
 import io.kbrag.app.support.MybatisLambdaCache;
 import io.kbrag.common.exception.BizException;
+import io.kbrag.domain.config.KbProperties;
 import io.kbrag.domain.entity.WebCredential;
 import io.kbrag.domain.enums.WebAuthType;
 import io.kbrag.domain.mapper.WebCredentialMapper;
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Base64;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -52,7 +55,7 @@ class WebCredentialServiceTest {
         MybatisLambdaCache.register(WebCredential.class);
         webCredentialMapper = mock(WebCredentialMapper.class);
         bizIdGenerator = mock(BizIdGenerator.class);
-        service = new WebCredentialService(webCredentialMapper, bizIdGenerator);
+        service = new WebCredentialService(webCredentialMapper, bizIdGenerator, new CredentialCipher(properties()));
         when(bizIdGenerator.webCredentialId()).thenReturn(CREDENTIAL_ID);
     }
 
@@ -189,5 +192,24 @@ class WebCredentialServiceTest {
         credential.setSecret("secret");
         credential.setEnabled(1);
         return credential;
+    }
+
+    @Test
+    void shouldStoreCiphertextButHandTheFetchTheOriginalSecret() {
+        when(webCredentialMapper.selectCount(any())).thenReturn(0L);
+
+        WebCredential created = service.create("wiki.example.com", WebAuthType.HEADER, null,
+                "Bearer token", "Authorization", true);
+
+        assertTrue(created.getSecret().startsWith(CredentialCipher.PREFIX));
+        when(webCredentialMapper.selectOne(any())).thenReturn(created);
+        assertEquals("Bearer token", service.resolveFor("tn_1", "wiki.example.com").headerValue());
+    }
+
+    private static KbProperties properties() {
+        KbProperties properties = new KbProperties();
+        properties.getSecurity().setCredentialEncryptionKey(
+                Base64.getEncoder().encodeToString(new byte[32]));
+        return properties;
     }
 }

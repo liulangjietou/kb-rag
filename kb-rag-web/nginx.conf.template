@@ -1,0 +1,30 @@
+server {
+    listen 8080;
+    server_tokens off;
+    root /usr/share/nginx/html;
+
+    # 与服务端 UPLOAD_MAX_REQUEST_SIZE 的默认值一致，否则大文件会先被 nginx 以 413 拒绝。
+    client_max_body_size 110m;
+
+    location /api/ {
+        proxy_pass ${KB_SERVER_ORIGIN};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        # 服务端只在 TRUSTED_PROXY_CIDRS 命中本容器地址时才采信这个头。
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # 问答是 SSE 流：缓冲会让回答攒到最后才一次性出现，默认 60 秒读超时会切断长回答。
+        proxy_buffering off;
+        proxy_read_timeout 600s;
+    }
+
+    # 带内容哈希的文件名，内容变了文件名就变，可以长期缓存。
+    location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    # 前端路由交给 index.html；它本身不能缓存，否则发版后仍指向旧资源。
+    location / {
+        add_header Cache-Control "no-cache";
+        try_files $uri /index.html;
+    }
+}

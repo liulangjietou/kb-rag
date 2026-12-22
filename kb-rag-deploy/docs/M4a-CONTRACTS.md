@@ -44,10 +44,11 @@
 
 | 端点 | 语义 |
 |---|---|
-| `PUT /api/v1/chunks/{chunkId}` | 编辑正文：原地更新 content 与 `chunk_text_hash`，重嵌入，双引擎覆盖写 |
+| `PUT /api/v1/chunks/{chunkId}` | 编辑正文：重嵌入并写双引擎。所在文档版本未被已发布应用引用时原地更新；被引用时写入新分片、软删旧分片，**响应中的 `chunk_id` 随之变化**，后续操作须使用新 id |
 | `POST /api/v1/chunks/{chunkId}/toggle` | 启/禁用：`{enabled}`；仅改 enabled 并同步引擎字段（**不重嵌入**，正文未变） |
 | `POST /api/v1/chunks/merge` | 合并：`{chunk_ids:[...]}`（同文档同版本、seq 连续、同 parent_id）→ 生成一个新 chunk（正文按 seq 顺序拼接，seq 取最小值），旧 chunk 软删 + 引擎删除 |
 | `POST /api/v1/chunks/{chunkId}/split` | 拆分：`{split_offsets:[int...]}`（字符偏移，升序、落在正文内）→ 生成 N+1 个新 chunk（seq 用最小值起的小数序或重排该文档 seq），原 chunk 软删 + 引擎删除 |
+- 编辑、合并、拆分先调用嵌入模型，再开启数据库事务：模型变慢时不占用连接和行锁，模型失败时不改动任何数据
 - **父片的合并/拆分**：级联重切其子片并重排序号（需求 §4.5）
 - 每次操作写一行 `t_kb_annotation`（见 §2.4），操作幂等键为 chunk_id + 操作类型 + 内容哈希，重复提交不重复建记录
 - 校验（fast-fail 于 Controller 层）：跨文档/跨版本、seq 不连续、offset 越界、合并少于 2 片、拆分点为空 → `INVALID_PARAM`

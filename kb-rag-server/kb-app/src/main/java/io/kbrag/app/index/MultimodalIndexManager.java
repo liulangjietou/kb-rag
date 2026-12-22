@@ -30,9 +30,12 @@ import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Owns the multimodal index of a knowledge base, the M14 contract section 6.2.
@@ -97,6 +100,39 @@ public class MultimodalIndexManager {
         if (CollectionUtils.isEmpty(chunks)) {
             return;
         }
+        writeImages(kbId, versionId, chunks);
+    }
+
+    /**
+     * 当前配置下多模态索引的物理名，供补偿任务判断一行失败记录是否归它管。
+     *
+     * @param kbId knowledge base business id
+     * @return 物理索引名，未配置多模态模型时为 {@code null}
+     */
+    public String currentPhysicalName(String kbId) {
+        if (!multimodalEmbeddingProvider.isConfigured()) {
+            return null;
+        }
+        return indexNaming.multimodalPhysicalName(tenantOf(kbId), kbId,
+                indexNaming.embeddingSegment(multimodalEmbeddingProvider.model()));
+    }
+
+    /**
+     * 重放写入失败的图片分片。
+     *
+     * @param kbId   knowledge base business id
+     * @param chunks 需要重放的分片，可以来自多个文档版本
+     * @return 实际写入的分片 id；图片已读不到的分片不在其中，由调用方计入重试次数
+     */
+    public Set<String> replay(String kbId, List<Chunk> chunks) {
+        Map<String, List<Chunk>> byVersion = chunks.stream()
+                .collect(Collectors.groupingBy(Chunk::getDocumentVersionId, LinkedHashMap::new, Collectors.toList()));
+        Set<String> written = new HashSet<>();
+        byVersion.forEach((versionId, rows) -> written.addAll(writeImages(kbId, versionId, rows)));
+        return written;
+    }
+
+    private List<String> writeImages(String kbId, String versionId, List<Chunk> chunks) {
         Map<String, String> mediaTypes = mediaTypesByKey(versionId);
         List<Chunk> imageChunks = new ArrayList<>();
         List<ImageInput> inputs = new ArrayList<>();
@@ -113,13 +149,14 @@ public class MultimodalIndexManager {
             inputs.add(new ImageInput(content, mediaTypes.get(objectKey)));
         }
         if (imageChunks.isEmpty()) {
-            return;
+            return List.of();
         }
         Map<String, float[]> vectors = embed(imageChunks, inputs);
         IndexTarget target = ensureIndex(kbId);
         chunkIndexWriter.writeTarget(target, imageChunks, vectors);
         log.info("multimodal index written, kbId={}, index={}, chunks={}",
                 kbId, target.physicalIndexName(), imageChunks.size());
+        return imageChunks.stream().map(Chunk::getChunkId).toList();
     }
 
     /**

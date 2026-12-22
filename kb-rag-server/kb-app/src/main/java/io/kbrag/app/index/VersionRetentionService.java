@@ -55,7 +55,7 @@ public class VersionRetentionService {
      *
      * @param docId document business id
      */
-    @Async(AsyncConfig.INDEX_EXECUTOR)
+    @Async(AsyncConfig.INDEX_MAINTENANCE_EXECUTOR)
     public void submit(String docId) {
         try {
             archiveObsolete(docId);

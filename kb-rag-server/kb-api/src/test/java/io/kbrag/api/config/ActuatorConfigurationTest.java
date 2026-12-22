@@ -48,6 +48,12 @@ class ActuatorConfigurationTest {
         assertEquals("never", environment.getProperty("management.endpoint.health.show-details"));
     }
 
+    /** ES 由 EsHealthIndicator 按 kb.es.uri 探活；框架自带的检查固定连 localhost:9200，会让健康状态恒为 DOWN。 */
+    @Test
+    void shouldDisableTheBuiltInElasticsearchProbe() throws IOException {
+        assertEquals("false", loadEnvironment(Map.of()).getProperty("management.health.elasticsearch.enabled"));
+    }
+
     private StandardEnvironment loadEnvironment(Map<String, Object> overrides) throws IOException {
         StandardEnvironment environment = new StandardEnvironment();
         MutablePropertySources sources = environment.getPropertySources();

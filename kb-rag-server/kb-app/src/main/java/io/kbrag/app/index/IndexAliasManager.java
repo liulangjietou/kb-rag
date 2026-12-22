@@ -21,7 +21,9 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Owns physical index creation, alias binding and the registry rows behind them.
@@ -184,11 +186,11 @@ public class IndexAliasManager {
         if (CollectionUtils.isEmpty(chunkIds)) {
             return;
         }
-        for (IndexTarget target : resolveTargets(kbId)) {
-            if (target.engine() == VectorEngine.ES) {
-                fulltextStore.delete(target.aliasName(), chunkIds);
+        for (IndexAlias alias : maintainedAliases(kbId)) {
+            if (alias.engine() == VectorEngine.ES) {
+                fulltextStore.delete(alias.name(), chunkIds);
             } else {
-                vectorStore.delete(target.aliasName(), chunkIds);
+                vectorStore.delete(alias.name(), chunkIds);
             }
         }
     }
@@ -208,13 +210,57 @@ public class IndexAliasManager {
         if (CollectionUtils.isEmpty(chunkIds)) {
             return;
         }
-        for (IndexTarget target : resolveTargets(kbId)) {
-            if (target.engine() == VectorEngine.ES) {
-                fulltextStore.updateEnabled(target.aliasName(), chunkIds, enabled);
+        for (IndexAlias alias : maintainedAliases(kbId)) {
+            if (alias.engine() == VectorEngine.ES) {
+                fulltextStore.updateEnabled(alias.name(), chunkIds, enabled);
             } else {
-                vectorStore.updateEnabled(target.aliasName(), chunkIds, enabled);
+                vectorStore.updateEnabled(alias.name(), chunkIds, enabled);
             }
         }
+    }
+
+    /**
+     * 把文档标签同步到知识库的每个索引，不重写正文与向量。
+     *
+     * @param kbId     knowledge base business id
+     * @param chunkIds chunk ids to update, ignored when empty
+     * @param tagIds   新的标签集合，空集合表示清空
+     */
+    public void updateTagIdsEverywhere(String kbId, List<String> chunkIds, List<String> tagIds) {
+        if (CollectionUtils.isEmpty(chunkIds)) {
+            return;
+        }
+        for (IndexAlias alias : maintainedAliases(kbId)) {
+            if (alias.engine() == VectorEngine.ES) {
+                fulltextStore.updateTagIds(alias.name(), chunkIds, tagIds);
+            } else {
+                vectorStore.updateTagIds(alias.name(), chunkIds, tagIds);
+            }
+        }
+    }
+
+    /**
+     * 删除、启停、改标签必须覆盖的全部别名：文本索引加上已建立的多模态索引。
+     *
+     * <p>多模态索引从登记表读取，而不是看当前开关：知识库关掉多模态之后索引仍在，重新打开时不能让期间
+     * 被删除或禁用的图片分片重新出现。
+     *
+     * @param kbId knowledge base business id
+     * @return 去重后的别名
+     */
+    private Set<IndexAlias> maintainedAliases(String kbId) {
+        Set<IndexAlias> aliases = new LinkedHashSet<>();
+        resolveTargets(kbId).forEach(target -> aliases.add(new IndexAlias(target.engine(), target.aliasName())));
+        indexRegistryMapper.selectList(new LambdaQueryWrapper<IndexRegistry>()
+                        .eq(IndexRegistry::getKbId, kbId)
+                        .eq(IndexRegistry::getAliasName, indexNaming.multimodalAlias(tenantOf(kbId), kbId))
+                        .eq(IndexRegistry::getStatus, IndexRegistryStatus.ACTIVE))
+                .forEach(row -> aliases.add(
+                        new IndexAlias(VectorEngine.from(row.getEngine()), row.getAliasName())));
+        return aliases;
+    }
+
+    private record IndexAlias(VectorEngine engine, String name) {
     }
 
     private void register(String kbId, IndexTarget target) {

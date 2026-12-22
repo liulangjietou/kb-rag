@@ -1,9 +1,12 @@
 package io.kbrag.app.document;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import io.kbrag.app.index.ChunkIndexWriter;
 import io.kbrag.app.index.IndexPipelineService;
 import io.kbrag.app.kb.KnowledgeBaseService;
 import io.kbrag.common.exception.BizException;
 import io.kbrag.app.support.MybatisLambdaCache;
+import io.kbrag.domain.entity.Chunk;
 import io.kbrag.domain.entity.Document;
 import io.kbrag.domain.entity.DocumentVersion;
 import io.kbrag.domain.entity.KnowledgeBase;
@@ -26,6 +29,9 @@ import org.mockito.ArgumentCaptor;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -53,11 +59,17 @@ class DocumentServiceTest {
     private DocumentVersionMapper documentVersionMapper;
     private KnowledgeBaseService knowledgeBaseService;
     private DocumentVersionPlanner versionPlanner;
+    private ChunkMapper chunkMapper;
+    private IndexPipelineService indexPipelineService;
+    private ChunkIndexWriter chunkIndexWriter;
     private DocumentService service;
 
     @BeforeEach
     void setUp() {
-        MybatisLambdaCache.register(Document.class, DocumentVersion.class);
+        MybatisLambdaCache.register(Document.class, DocumentVersion.class, Chunk.class);
+        chunkMapper = mock(ChunkMapper.class);
+        indexPipelineService = mock(IndexPipelineService.class);
+        chunkIndexWriter = mock(ChunkIndexWriter.class);
         documentMapper = mock(DocumentMapper.class);
         documentVersionMapper = mock(DocumentVersionMapper.class);
         knowledgeBaseService = mock(KnowledgeBaseService.class);
@@ -65,10 +77,10 @@ class DocumentServiceTest {
         UploadValidator uploadValidator = mock(UploadValidator.class);
         BizIdGenerator bizIdGenerator = mock(BizIdGenerator.class);
         service = new DocumentService(documentMapper, documentVersionMapper,
-                mock(ChunkMapper.class), mock(AnnotationMapper.class), mock(DocAclMapper.class),
+                chunkMapper, mock(AnnotationMapper.class), mock(DocAclMapper.class),
                 mock(ObjectStorage.class),
                 bizIdGenerator, uploadValidator, knowledgeBaseService,
-                mock(IndexPipelineService.class), versionPlanner,
+                indexPipelineService, chunkIndexWriter, versionPlanner,
                 mock(VersionFingerprintFactory.class), mock(EmbeddingProvider.class),
                 mock(VisionProvider.class));
 
@@ -78,6 +90,39 @@ class DocumentServiceTest {
         when(versionPlanner.plan(any(), any())).thenReturn(new DocumentVersionPlanner.VersionPlan(
                 false, "1", null, DocumentVersionPlanner.Reuse.none()));
         when(documentVersionMapper.selectList(any())).thenReturn(List.of());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldClearTheTagsExplicitlyAndLeaveTheIndexPipelineAlone() {
+        Document document = new Document();
+        document.setId(1L);
+        document.setDocId(DOC_ID);
+        document.setKbId(KB_ID);
+        document.setCurrentVersionId(VERSION_ID);
+        document.setTagIds("[\"旧标签\"]");
+        when(documentMapper.selectOne(any())).thenReturn(document);
+        Chunk chunk = new Chunk();
+        chunk.setId(9L);
+        chunk.setChunkId("ck_1");
+        chunk.setMetadata("{\"tag_ids\":[\"旧标签\"]}");
+        when(chunkMapper.selectList(any())).thenReturn(List.of(chunk));
+
+        service.updateTags(DOC_ID, List.of());
+
+        // updateById 会跳过空字段，清空必须出现在 SET 子句里，否则界面提示成功而旧标签还在。
+        ArgumentCaptor<LambdaUpdateWrapper<Document>> documentUpdate =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(documentMapper).update(isNull(), documentUpdate.capture());
+        assertTrue(documentUpdate.getValue().getSqlSet().contains("tag_ids"));
+        assertTrue(documentUpdate.getValue().getParamNameValuePairs().containsValue(null));
+        ArgumentCaptor<LambdaUpdateWrapper<Chunk>> chunkUpdate =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(chunkMapper).update(isNull(), chunkUpdate.capture());
+        assertTrue(chunkUpdate.getValue().getParamNameValuePairs().containsValue(null));
+        verify(chunkIndexWriter).syncTagIds(KB_ID, List.of("ck_1"), List.of());
+        // 标签不影响切分和嵌入，重跑索引只会白白消耗模型额度，还会让所有分片换代。
+        verifyNoInteractions(indexPipelineService);
     }
 
     @Test

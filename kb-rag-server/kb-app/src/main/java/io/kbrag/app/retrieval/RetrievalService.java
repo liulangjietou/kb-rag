@@ -6,6 +6,7 @@ import io.kbrag.app.graph.GraphRetrievalService;
 import io.kbrag.app.graph.GraphRouteOutcome;
 import io.kbrag.app.index.EngineChunkCleaner;
 import io.kbrag.app.kb.KnowledgeBaseService;
+import io.kbrag.common.api.ErrorCode;
 import io.kbrag.common.exception.BizException;
 import io.kbrag.common.util.JsonUtil;
 import io.kbrag.domain.config.KbProperties;
@@ -22,6 +23,7 @@ import io.kbrag.domain.model.GraphChunkRelevance;
 import io.kbrag.domain.model.KbIndexConfig;
 import io.kbrag.domain.model.KbRef;
 import io.kbrag.domain.model.KbRetrievalConfig;
+import io.kbrag.domain.model.MetadataFilter;
 import io.kbrag.domain.model.RetrievalFilter;
 import io.kbrag.domain.model.ScoredChunk;
 import io.kbrag.domain.model.VectorQuery;
@@ -44,6 +46,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Retrieval pipeline.
@@ -83,6 +90,10 @@ import java.util.Set;
  * carried through unchanged. Everything below the resolution is blind to the difference, which is what makes
  * "a released version searches its own frozen corpus" a property of the caller's context rather than a second
  * retrieval path that could drift from the one the release gate measured (requirement section 4.7).
+ *
+ * <p><b>A snapshot reads the generation it was released with.</b> Rebuilding, editing, merging or splitting
+ * retires chunk rows by soft delete while the snapshot keeps their ids, so the snapshot path also reads the
+ * retired rows. Rows of a deleted document are never read back: deleting a document removes it everywhere.
  *
  * <p><b>MySQL is the fact source.</b> Text is always read from the database and never from a search
  * engine, so a stale engine copy cannot reach a caller. An engine hit whose row is <em>gone</em> is
@@ -127,6 +138,7 @@ public class RetrievalService {
     private final EngineChunkCleaner engineChunkCleaner;
     private final RetrievalDegradeMonitor degradeMonitor;
     private final KbProperties properties;
+    private final Executor recallTaskExecutor;
 
     /**
      * Runs one retrieval call against a single knowledge base.
@@ -215,25 +227,29 @@ public class RetrievalService {
         // One embedding for the whole call: every base is asked the same question and the routes differ
         // only in the index they hit, so embedding once per base would pay N times for one vector.
         float[] queryVector = vectorRouteRan
-                ? embeddingProvider.embed(List.of(effectiveQuery)).get(0) : null;
+                ? embedQuery(effectiveQuery, bm25RouteRequested, degraded) : null;
+        vectorRouteRan = queryVector != null;
 
         Map<String, List<FusedChunk>> rankedByKb = new LinkedHashMap<>();
         Map<String, Chunk> chunkById = new HashMap<>();
         Map<String, GraphChunkRelevance> graphEvidence = new HashMap<>();
-        for (KbTarget target : selected) {
-            RetrievalIndexContextResolver.IndexContext context = searchableByKb.get(target.kbId());
-            if (context == null) {
-                continue;
-            }
-            KbRecall recall = recallWithinKb(target, effectiveQuery, queryVector,
-                    imageDispatch.imageQueryVectors(), context, settings, command, bm25RouteRequested);
+        List<KbTarget> searched = selected.stream()
+                .filter(target -> searchableByKb.containsKey(target.kbId())).toList();
+        RecallRequest request = new RecallRequest(effectiveQuery, queryVector, imageDispatch.imageQueryVectors(),
+                settings, command.getMetadataFilter(), bm25RouteRequested, OfflineExecutionContext.isOffline());
+        List<KbRecall> recalls = recallAll(searched, searchableByKb, request);
+        for (int i = 0; i < searched.size(); i++) {
+            KbRecall recall = recalls.get(i);
             chunkById.putAll(recall.chunkById());
             graphEvidence.putAll(recall.graphEvidence());
             recall.degradedReasons().forEach(reason -> addMarker(degraded, reason));
             if (!recall.ranked().isEmpty()) {
-                rankedByKb.put(target.kbId(), recall.ranked());
+                rankedByKb.put(searched.get(i).kbId(), recall.ranked());
             }
         }
+        // 任一知识库的向量路失败后，结果里就混有没有余弦分的候选；绝对阈值会把它们全部误删，因此整体停用。
+        boolean vectorScoresComplete = vectorRouteRan
+                && !degraded.contains(DegradedReason.VECTOR_ROUTE_UNAVAILABLE.code());
 
         // Overlapping chat windows are collapsed on the merged ranking rather than per base: two windows of
         // one conversation live in one knowledge base by definition, but the ranking that decides which of
@@ -260,13 +276,13 @@ public class RetrievalService {
         List<RetrievalUnit> units = parentChildMerger.merge(candidates);
         Map<String, KbTarget> targetByKbId = byKbId(selected);
         DisabledChildVisibility.Visibility visibility = disabledChildVisibility.apply(units,
-                disabledChildVisibility.disabledChildrenOf(parentIdsOf(units)),
+                disabledChildrenOf(units, searchableByKb),
                 unit -> hidesParentWithDisabledChild(unit, targetByKbId));
         units = visibility.units();
 
         boolean rerankApplied = !candidates.isEmpty() && candidates.get(0).getRerankScore() != null;
         ScoreThresholdPolicy.ThresholdDecision decision =
-                scoreThresholdPolicy.decide(settings.getScoreThreshold(), rerankApplied, vectorRouteRan);
+                scoreThresholdPolicy.decide(settings.getScoreThreshold(), rerankApplied, vectorScoresComplete);
         if (decision.isInactive()) {
             addMarker(degraded, DegradedReason.THRESHOLD_INACTIVE.code());
         }
@@ -305,6 +321,64 @@ public class RetrievalService {
     }
 
     /**
+     * 计算查询向量；嵌入服务故障时放弃向量路，由 BM25 单路应答。
+     *
+     * <p>三种情况仍然直接失败：调用方只要求向量路，降级后没有任何一路可用；离线评测，静默降级会把单路
+     * 结果记成双路指标；租户额度耗尽，那是有意的拦截而不是故障。
+     *
+     * @param query              改写后的查询
+     * @param bm25RouteRequested BM25 路是否运行
+     * @param degraded           降级标记收集器
+     * @return 查询向量，{@code null} 表示向量路已降级
+     */
+    private float[] embedQuery(String query, boolean bm25RouteRequested, List<String> degraded) {
+        try {
+            return embeddingProvider.embed(List.of(query)).get(0);
+        } catch (RuntimeException e) {
+            boolean quotaExceeded = e instanceof BizException biz
+                    && biz.getErrorCode() == ErrorCode.MODEL_QUOTA_EXCEEDED;
+            if (quotaExceeded || !bm25RouteRequested || OfflineExecutionContext.isOffline()) {
+                throw e;
+            }
+            log.error("query embedding failed, falling back to bm25, errorCode={}, queryLength={}",
+                    ErrorCode.UPSTREAM_MODEL_ERROR, query.length(), e);
+            addMarker(degraded, DegradedReason.VECTOR_ROUTE_UNAVAILABLE.code());
+            return null;
+        }
+    }
+
+    /**
+     * 并行召回各个知识库，结果顺序与入参一致。
+     *
+     * <p>第一个知识库留在当前线程执行，单库检索因此不经过线程池。线程池满时由提交线程自己执行，
+     * 退化成原来的串行，而不会拒绝检索。
+     *
+     * @param targets     至少有一个可见版本的知识库
+     * @param contextByKb 每个知识库的索引上下文
+     * @param request     本次调用共用的召回参数
+     * @return 每个知识库的召回结果
+     */
+    private List<KbRecall> recallAll(List<KbTarget> targets,
+                                     Map<String, RetrievalIndexContextResolver.IndexContext> contextByKb,
+                                     RecallRequest request) {
+        List<CompletableFuture<KbRecall>> others = new ArrayList<>(targets.size());
+        for (KbTarget target : targets.subList(1, targets.size())) {
+            others.add(CompletableFuture.supplyAsync(
+                    () -> recallWithinKb(target, contextByKb.get(target.kbId()), request), recallTaskExecutor));
+        }
+        List<KbRecall> recalls = new ArrayList<>(targets.size());
+        KbTarget first = targets.get(PRIMARY);
+        recalls.add(recallWithinKb(first, contextByKb.get(first.kbId()), request));
+        try {
+            others.forEach(future -> recalls.add(future.join()));
+        } catch (CompletionException e) {
+            // 还原业务异常，否则错误码会被包装类型吞掉，调用方只能看到 500。
+            throw e.getCause() instanceof RuntimeException cause ? cause : e;
+        }
+        return recalls;
+    }
+
+    /**
      * Runs the per base part of the pipeline: both recall routes, the in base fusion and the fact source
      * repair pass.
      *
@@ -312,44 +386,42 @@ public class RetrievalService {
      * ranking on purpose: the next stage compares bases, and a stage that had already reranked or
      * thresholded inside one base would be comparing numbers produced by different corpora.
      *
-     * @param target             knowledge base being searched
-     * @param query              query the routes run with, already rewritten
-     * @param queryVector        embedded query, {@code null} when the vector route does not run
-     * @param context            indices and version visibility set this base is searched with
-     * @param settings           effective retrieval parameters of the call
-     * @param command            request parameters, read for the metadata filter
-     * @param bm25RouteRequested {@code true} when the BM25 route runs
+     * <p>可能运行在召回线程池里，因此只能使用入参，不能读取请求线程的上下文。
+     *
+     * @param target  knowledge base being searched
+     * @param context indices and version visibility set this base is searched with
+     * @param request recall parameters shared by every base of the call
      * @return in base ranking of the live candidates plus their fact source rows
      */
-    private KbRecall recallWithinKb(KbTarget target, String query, float[] queryVector,
-                                    List<float[]> imageQueryVectors,
-                                    RetrievalIndexContextResolver.IndexContext context,
-                                    RetrievalSettings settings, RetrievalCommand command,
-                                    boolean bm25RouteRequested) {
+    private KbRecall recallWithinKb(KbTarget target, RetrievalIndexContextResolver.IndexContext context,
+                                    RecallRequest request) {
         String kbId = target.kbId();
+        String query = request.query();
+        RetrievalSettings settings = request.settings();
         RetrievalFilter filter = RetrievalFilter.builder()
                 .kbId(kbId)
                 .documentVersionIds(context.visibleVersionIds())
                 .enabledOnly(true)
-                .metadataFilter(command.getMetadataFilter())
+                .metadataFilter(request.metadataFilter())
                 .build();
-        Map<RetrievalSource, List<ScoredChunk>> routeResults = recall(context, query, queryVector, filter,
-                settings.getRecallTopK(), bm25RouteRequested);
+        List<String> degraded = new ArrayList<>();
+        Map<RetrievalSource, List<ScoredChunk>> routeResults = recall(context, request, filter, degraded);
         GraphRouteOutcome graph = recallGraph(target, query, filter, context, settings.getRecallTopK());
         if (!graph.getCandidates().isEmpty()) {
             routeResults.put(RetrievalSource.GRAPH, graph.getCandidates());
         }
-        MultimodalRouteOutcome multimodal = recallMultimodal(target, query, imageQueryVectors, filter,
-                context, settings);
+        MultimodalRouteOutcome multimodal = recallMultimodal(target, query,
+                request.imageQueryVectors(), filter, context, settings);
         if (!multimodal.getCandidates().isEmpty()) {
             routeResults.put(RetrievalSource.MM, multimodal.getCandidates());
         }
         List<FusedChunk> fused = fusionRouter.fuse(routeResults, settings.getFusion());
-        Map<String, Chunk> chunkById = loadChunks(fused);
+        Map<String, Chunk> chunkById = loadChunks(fused, context.snapshotBound());
         List<FusedChunk> live = dropDisabled(
                 dropOrphans(kbId, fused, chunkById, !context.snapshotBound()), chunkById);
-        return new KbRecall(live, chunkById, graph.getEvidenceByChunk(),
-                degradedReasons(graph.getDegradedReason(), multimodal.getDegradedReason()));
+        addMarker(degraded, graph.getDegradedReason());
+        addMarker(degraded, multimodal.getDegradedReason());
+        return new KbRecall(live, chunkById, graph.getEvidenceByChunk(), degraded);
     }
 
     /**
@@ -374,10 +446,9 @@ public class RetrievalService {
     private GraphRouteOutcome recallGraph(KbTarget target, String query, RetrievalFilter filter,
                                           RetrievalIndexContextResolver.IndexContext context,
                                           int recallTopK) {
-        if (!target.graphEnabled()) {
+        if (!target.graphEnabled() || context.snapshotBound()) {
             return GraphRouteOutcome.skipped();
         }
-        // GraphRetrievalService#admittedChunkIds 始终按 filter.documentVersionIds（快照态即冻结可见集）在 MySQL 二次裁决。
         return graphRetrievalService.recall(query, filter, recallTopK);
     }
 
@@ -410,26 +481,12 @@ public class RetrievalService {
                                                     List<float[]> imageQueryVectors, RetrievalFilter filter,
                                                     RetrievalIndexContextResolver.IndexContext context,
                                                     RetrievalSettings settings) {
-        // 多模态索引在引擎侧严格按 filter.documentVersionIds（快照态即冻结可见集）过滤，允许 RELEASED 版本安全走多模态路。
+        // 按冻结的版本集合过滤并不等于冻结内容：同一版本重建后，实时索引里已经是另一代分片。
+        if (context.snapshotBound()) {
+            return MultimodalRouteOutcome.skipped();
+        }
         return multimodalRetrievalService.recall(target.multimodalTarget(), query, imageQueryVectors,
                 filter, settings);
-    }
-
-    /**
-     * Collects the degradation markers of the optional per base routes, dropping the {@code null} of a
-     * route that ran or was never asked to.
-     *
-     * @param reasons per route markers, any of them {@code null}
-     * @return present markers, empty when no route degraded
-     */
-    private List<String> degradedReasons(String... reasons) {
-        List<String> present = new ArrayList<>(reasons.length);
-        for (String reason : reasons) {
-            if (reason != null) {
-                present.add(reason);
-            }
-        }
-        return present;
     }
 
     /**
@@ -556,6 +613,22 @@ public class RetrievalService {
     }
 
     /**
+     * 一次调用中所有知识库共用的召回参数。
+     *
+     * @param query              改写后的查询
+     * @param queryVector        查询向量，{@code null} 时不跑向量路
+     * @param imageQueryVectors  调用方附带图片的向量，纯文本调用为空
+     * @param settings           生效的检索参数
+     * @param metadataFilter     可选的元数据过滤
+     * @param bm25RouteRequested BM25 路是否运行
+     * @param failOnRouteError   单路失败时是否直接让检索失败
+     */
+    private record RecallRequest(String query, float[] queryVector, List<float[]> imageQueryVectors,
+                                 RetrievalSettings settings, MetadataFilter metadataFilter,
+                                 boolean bm25RouteRequested, boolean failOnRouteError) {
+    }
+
+    /**
      * What one knowledge base contributed to a call.
      *
      * @param ranked          in base ranking of the candidates a fact source row still backs
@@ -610,28 +683,43 @@ public class RetrievalService {
      * without knowing which of the two it is. That is the point of resolving the context up front: the recall
      * code has one shape, so a snapshot call and a live call provably run the same query.
      *
-     * @param context            indices this base is searched in
-     * @param query              query text of the BM25 route
-     * @param queryVector        embedded query, {@code null} switches the vector route off
-     * @param filter             mandatory engine side predicate
-     * @param recallTopK         candidates requested per route
-     * @param bm25RouteRequested {@code true} when the BM25 route runs
+     * <p>两路相互独立：一路的引擎故障时由另一路应答并带上降级标记，全部失败才让检索失败。离线评测不做
+     * 这种隔离，否则残缺的召回会被当成真实指标。
+     *
+     * @param context  indices this base is searched in
+     * @param request  recall parameters shared by every base of the call
+     * @param filter   mandatory engine side predicate
+     * @param degraded markers of the routes that failed
      * @return candidates per route
      */
     private Map<RetrievalSource, List<ScoredChunk>> recall(RetrievalIndexContextResolver.IndexContext context,
-                                                           String query, float[] queryVector,
-                                                           RetrievalFilter filter, int recallTopK,
-                                                           boolean bm25RouteRequested) {
-        Map<RetrievalSource, List<ScoredChunk>> routeResults = new EnumMap<>(RetrievalSource.class);
-        if (bm25RouteRequested) {
-            routeResults.put(RetrievalSource.BM25, fulltextStore.searchBm25(
-                    context.fulltextIndex(),
-                    FulltextQuery.builder().queryText(query).topK(recallTopK).filter(filter).build()));
+                                                           RecallRequest request, RetrievalFilter filter,
+                                                           List<String> degraded) {
+        int recallTopK = request.settings().getRecallTopK();
+        Map<RetrievalSource, Supplier<List<ScoredChunk>>> routes = new EnumMap<>(RetrievalSource.class);
+        if (request.bm25RouteRequested()) {
+            routes.put(RetrievalSource.BM25, () -> fulltextStore.searchBm25(context.fulltextIndex(),
+                    FulltextQuery.builder().queryText(request.query()).topK(recallTopK).filter(filter).build()));
         }
-        if (queryVector != null) {
-            routeResults.put(RetrievalSource.VECTOR, vectorStore.search(
-                    context.vectorIndex(),
-                    VectorQuery.builder().queryVector(queryVector).topK(recallTopK).filter(filter).build()));
+        if (request.queryVector() != null) {
+            routes.put(RetrievalSource.VECTOR, () -> vectorStore.search(context.vectorIndex(),
+                    VectorQuery.builder().queryVector(request.queryVector()).topK(recallTopK).filter(filter)
+                            .build()));
+        }
+        Map<RetrievalSource, List<ScoredChunk>> routeResults = new EnumMap<>(RetrievalSource.class);
+        for (Map.Entry<RetrievalSource, Supplier<List<ScoredChunk>>> route : routes.entrySet()) {
+            try {
+                routeResults.put(route.getKey(), route.getValue().get());
+            } catch (RuntimeException e) {
+                if (request.failOnRouteError() || degraded.size() + 1 == routes.size()) {
+                    throw e;
+                }
+                log.error("recall route failed, answering from the remaining route, errorCode={}, kbId={}, "
+                        + "route={}", ErrorCode.INTERNAL_ERROR, filter.getKbId(), route.getKey(), e);
+                addMarker(degraded, route.getKey() == RetrievalSource.BM25
+                        ? DegradedReason.BM25_ROUTE_UNAVAILABLE.code()
+                        : DegradedReason.VECTOR_ROUTE_UNAVAILABLE.code());
+            }
         }
         return routeResults;
     }
@@ -813,16 +901,19 @@ public class RetrievalService {
      * re-enabling it later would return nothing until the next rebuild. The two cases are therefore kept
      * apart: absent rows are repaired, disabled ones are merely dropped from the ranking.
      *
-     * @param fused fused candidates
+     * @param fused         fused candidates
+     * @param snapshotBound {@code true} when the candidates came out of a release snapshot, whose rows may have
+     *                      been retired since the release and are read regardless
      * @return fact source row per chunk id, disabled rows included
      */
-    private Map<String, Chunk> loadChunks(List<FusedChunk> fused) {
+    private Map<String, Chunk> loadChunks(List<FusedChunk> fused, boolean snapshotBound) {
         if (CollectionUtils.isEmpty(fused)) {
             return Map.of();
         }
         List<String> chunkIds = fused.stream().map(FusedChunk::getChunkId).toList();
-        List<Chunk> chunks = chunkMapper.selectList(new LambdaQueryWrapper<Chunk>()
-                .in(Chunk::getChunkId, chunkIds));
+        List<Chunk> chunks = snapshotBound
+                ? chunkMapper.selectRetainedByChunkIds(chunkIds)
+                : chunkMapper.selectList(new LambdaQueryWrapper<Chunk>().in(Chunk::getChunkId, chunkIds));
         Map<String, Chunk> chunkById = new HashMap<>(chunks.size());
         for (Chunk chunk : chunks) {
             chunkById.put(chunk.getChunkId(), chunk);
@@ -855,22 +946,31 @@ public class RetrievalService {
     }
 
     /**
-     * Parent chunk ids of the merged units.
+     * Disabled children of the parents about to be returned, read from the generation each base was searched in.
      *
-     * @param units merged units
-     * @return parent unit ids, empty for a single level knowledge base
+     * @param units     merged units, possibly from bases on different paths
+     * @param contextByKb resolved context per knowledge base id
+     * @return disabled children per parent chunk id
      */
-    private List<String> parentIdsOf(List<RetrievalUnit> units) {
-        return units.stream().filter(RetrievalUnit::isParent).map(RetrievalUnit::getUnitId).toList();
+    private Map<String, List<DisabledChildVisibility.DisabledChild>> disabledChildrenOf(
+            List<RetrievalUnit> units, Map<String, RetrievalIndexContextResolver.IndexContext> contextByKb) {
+        Map<Boolean, List<String>> parentIdsByPath = units.stream()
+                .filter(RetrievalUnit::isParent)
+                .collect(Collectors.partitioningBy(
+                        unit -> contextByKb.get(unit.best().getChunk().getKbId()).snapshotBound(),
+                        Collectors.mapping(RetrievalUnit::getUnitId, Collectors.toList())));
+        Map<String, List<DisabledChildVisibility.DisabledChild>> byParent = new HashMap<>(
+                disabledChildVisibility.disabledChildrenOf(parentIdsByPath.get(false)));
+        byParent.putAll(disabledChildVisibility.retainedDisabledChildrenOf(parentIdsByPath.get(true)));
+        return byParent;
     }
 
     /**
      * Drops engine hits the fact source no longer owns and, on the live path only, schedules their removal.
      *
      * <p><b>Why self healing is switched off on the snapshot path.</b> The repair deletes by chunk id through the
-     * knowledge base's write targets, which are the <em>live</em> indices. A snapshot legitimately holds chunks
-     * MySQL no longer has - a chunk an operator merged or split after the release, a version the retention pass
-     * archived - so an absent row there is expected history rather than a stale write. Letting the repair run
+     * knowledge base's write targets, which are the <em>live</em> indices. The snapshot path already reads retired
+     * rows, so an absent row there means the document was deleted - expected history rather than a stale write. Letting the repair run
      * would delete those ids from the live indices on the strength of what an old snapshot happened to contain,
      * which is data loss in a different index than the one that was searched. The hit is therefore dropped out of
      * the ranking and nothing else happens.

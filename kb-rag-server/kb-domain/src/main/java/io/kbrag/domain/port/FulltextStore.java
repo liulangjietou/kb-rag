@@ -60,6 +60,17 @@ public interface FulltextStore {
     void updateEnabled(String alias, List<String> chunkIds, boolean enabled);
 
     /**
+     * 只更新文档标签字段，不触碰正文与向量。
+     *
+     * <p>与 {@link #updateEnabled} 同理：标签变化不影响嵌入，不应该为它重写整条记录。索引中不存在的分片直接跳过。
+     *
+     * @param alias    alias of the target index
+     * @param chunkIds chunk ids to update, ignored when empty
+     * @param tagIds   新的标签集合，空集合表示清空
+     */
+    void updateTagIds(String alias, List<String> chunkIds, List<String> tagIds);
+
+    /**
      * Copies a physical index into a new, immutable one, requirement section 4.7 "index snapshot".
      *
      * <p>Addressed by physical name on both sides rather than by alias: the point of the operation is to

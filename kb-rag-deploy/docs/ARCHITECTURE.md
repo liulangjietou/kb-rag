@@ -1,8 +1,8 @@
 # kb-rag 架构文档
 
 
-> 版本：v3.3（父子分片约束覆盖 `split_strategy_by_ext`、索引配置 PUT 补收扩展名覆盖与语义阈值，2026-11-27；v3.2 基线 = 文档对齐：数据模型补登 Flyway V26–V34、切分策略补 `embedding_semantic` / `table_row` 与按扩展名覆盖、端口与表数按代码实测订正，2026-11-27；v3.1 基线 = v3.0 + 权限缓存抽出端口、随 cache.provider 与会话同步切换，多副本部署由此就绪，2026-09-03；v3.0 基线为控制台会话底座换 Sa-Token，其余历史见 Git）
-> 日期：2026-11-27
+> 版本：v3.4（发布快照保留正文、召回并行与故障降级、索引任务中断续跑、第三方凭据加密、内网防护补强，2026-12-22；v3.3 基线 = 父子分片约束覆盖 `split_strategy_by_ext`、索引配置 PUT 补收扩展名覆盖与语义阈值，2026-11-27；v3.2 基线 = 文档对齐：数据模型补登 Flyway V26–V34、切分策略补 `embedding_semantic` / `table_row` 与按扩展名覆盖、端口与表数按代码实测订正，2026-11-27；v3.1 基线 = v3.0 + 权限缓存抽出端口、随 cache.provider 与会话同步切换，多副本部署由此就绪，2026-09-03；v3.0 基线为控制台会话底座换 Sa-Token，其余历史见 Git）
+> 日期：2026-12-22
 > 作者：RichardFyoung / Claude
 >
 > **文档定位**：本文描述系统的实际实现架构（以代码为准），与以下文档互补——
@@ -136,7 +136,7 @@ kb-api ──► kb-app ──► kb-domain ──► kb-common
 - `IndexNaming`（domain 纯函数）：物理索引三段命名 `kb_{kbId}_{嵌入段}_{快照段}`；零 Key 嵌入段为 `none`；完整模式 ES 索引嵌入段为 `bm25`（换嵌入模型不抖动全文索引）；快照段 `s{seq}` 为库级序列。
 - `IndexAliasManager`（kb-app）：物理索引创建、别名绑定、`t_kb_index_registry` 注册的唯一持有者。**业务读写只寻址别名**；发布快照索引例外——不挂别名、按物理名直查（M6 定版）。
 - 嵌入模型切换与发布快照是同一套原语："建新物理索引 → 回填 → 别名原子切换 / 注册"。ES 侧别名切换用 `updateAliases` 原子操作 + `is_write_index`（M3 验收修复：此前 putAlias 追加会导致别名双指向、写入永久失败）。
-- **重建方式定版**（v1.9）：切分配置变更走**同物理索引内按文档原子替换 chunk**（先写新片再删旧片）；"新索引+别名切换"仅用于嵌入切换、lite→full 迁移、引擎 schema 变更三类场景。
+- **重建方式定版**（v1.9）：切分配置变更走**同物理索引内按文档原子替换 chunk**（先写新片再删旧片；重新索引同样如此，中途失败时撤回新片、旧内容继续服务）；"新索引+别名切换"仅用于嵌入切换、lite→full 迁移、引擎 schema 变更三类场景。
 
 ### 3.4 检索链路（`io.kbrag.app.retrieval`）
 
@@ -172,16 +172,21 @@ kb-api ──► kb-app ──► kb-domain ──► kb-common
 
 **图路（M7）**：`GraphRetrievalService` 检索侧零 LLM——query 轻量切词（`GraphQueryTokenizer`）→ Neo4j 实体名 fulltext（cjk 分析器）匹配 → N 跳扩展（默认 2）→ 溯源边回 chunk，关联度 = 归一化匹配分 / (1+跳数)（`GraphRelevanceScorer`）；快照上下文图路直接关闭且不记降级（能力边界而非故障）。抽取侧 `GraphExtractionService` 逐分片 LLM 抽取 + 输出强校验（非法跳过计 `t_kb_task.skipped_count`）。
 
-**degraded 枚举**（`DegradedReason`，与需求 §4.8 一一对应）：`query_rewrite_timeout/error/unavailable`、`rerank_timeout/error/unavailable`、`vector_route_unavailable`、`route_fallback_all`、`threshold_inactive`、`snapshot_index_missing`、`graph_route_unavailable`、`image_understanding_unavailable`（M9）、`mm_route_skipped`/`mm_route_unavailable`（M14：多模态开启但权重 0 跳过 / provider 未配置或失败）。
+**召回并行与故障隔离**：各知识库、各召回路在 `recallTaskExecutor` 上并行执行，查询向量每次检索只计算一次。单路故障只丢这一路：嵌入模型或向量引擎失败记 `vector_route_unavailable`，BM25 引擎失败记 `bm25_route_unavailable`；没有任何可用召回路时报错。额度耗尽与离线评测不降级。
+
+**快照上下文只用冻结数据**：正文按分片 id 回 MySQL 读取，且包含已软删的行，因此重建、编辑、合并、拆分都不改变已发布版本的回答；停用开关仍然生效。图谱路与多模态路只有实时数据，在快照上下文中关闭且不记降级。
+
+**degraded 枚举**（`DegradedReason`，与需求 §4.8 一一对应）：`query_rewrite_timeout/error/unavailable`、`rerank_timeout/error/unavailable`、`vector_route_unavailable`、`bm25_route_unavailable`、`route_fallback_all`、`threshold_inactive`、`snapshot_index_missing`、`graph_route_unavailable`、`image_understanding_unavailable`（M9）、`mm_route_skipped`/`mm_route_unavailable`（M14：多模态开启但权重 0 跳过 / provider 未配置或失败）。
 
 ### 3.5 索引管线（`io.kbrag.app.document` + `io.kbrag.app.index`）
 
 - **上传事务只持久化事实**（MinIO 原件 + document/version 行），管线经 `TransactionSynchronization.afterCommit` 提交异步执行——异步 worker 用独立连接读版本行，事务内触发会产生提交竞态（M1 联调发现的真实缺陷，全仓仅 `DocumentService` 与 `EngineChunkCleaner` 两处使用该手法）。
-- `IndexPipelineService` 是管线主编排，五个 `@Async(INDEX_EXECUTOR)` 入口：`submit`（新上传）/ `submit(versionId, reuse)`（指纹复用）/ `submitRestore`（归档版重建）/ `submitRebuild`（配置重建）/ `submitConfirm`（预览确认后续跑）。
+- `IndexPipelineService` 是管线主编排，五个入口统一经 `IndexTaskDispatcher` 提交到 `INDEX_EXECUTOR` 并登记正在处理的版本：`submit`（新上传）/ `submit(versionId, reuse)`（指纹复用）/ `submitRestore`（归档版重建）/ `submitRebuild`（配置重建）/ `submitConfirm`（预览确认后续跑）。
 - 阶段：解析（parser HTTP）→ 清洗/脱敏（`DocumentCleaner`/`TextDesensitizer`；按页切分的库走 `PagedContentAssembler` 逐页清洗后拼回并记录页区间）→ 图片资产与 VLM 文本代理插回（`ImageAssetService`/`ImagePlaceholderResolver`，单图失败不失败整篇）→ 切分（`ChunkSplitter` 统一承担：先按 `KbIndexConfig#resolveSplitStrategy(扩展名)` 取策略——`split_strategy_by_ext` 覆盖优先、其次库级 `split_strategy`、都缺省为 `fixed_length`；`SplitterRouter` 策略路由，未知 code 回落定长；`embedding_semantic` 逐句嵌入、在相邻句相似度骤降处切分（未配嵌入模型时保存即 INVALID_PARAM），`table_row` 按 markdown 表格行成片、超过 `kb.split.table-row-max-chunks`（默认 5000）整篇报错；`page` 策略分流到 `PageSplitter`，因它还需要页区间；父子两级切分 `ParentChildSplitter`，仅与定长策略组合——两级路线既不看库级策略也不看扩展名覆盖，所以写配置的入口（`UpdateIndexConfigRequest` 组合校验 + `KnowledgeBaseService` 策略可用性）对「库级策略 ∪ 全部覆盖值」（`KbIndexConfig#configuredSplitStrategies`）统一判定：父子分片下全部只能是 `fixed_length`，覆盖值用到的 separator/heading/语义阈值参数照样校验并计入指纹；否则会出现指纹记 `table_row`、实际跑定长的配置。“是否单图 / 是否页策略”由管线判定后随请求传入，切分器不重复推导——两处各自判断会让页策略静默退化为定长）→ 嵌入（`ChunkEmbedder`，零 Key 全部 SKIPPED）→ 双写（`ChunkIndexWriter`：**先写 PENDING 同步行、再调引擎、再更新状态**——补偿扫描的唯一证据链）。
 - **指纹复用**：`VersionFingerprintFactory` 产出 content_hash/解析指纹/分片指纹/嵌入版本，`VersionArtifactReuser` 在全匹配时复制上一构建的 chunk 行（新 ID、重写父链），跳过解析与切分。
 - **版本机制**：`DocumentVersionPlanner` 一次回答重复判定/版本号（major.minor）/可否复用；`DocumentVersionActivator` 激活时旧 active 退回 READY（支持秒级回滚）；`VersionRetentionService` 异步清理超保留窗口（默认 3）的旧版 chunk（保留原件与解析产物）；`AppVersionPinChecker` 保护被快照引用的版本不被清理。
 - **编排与执行分离**：`IndexPipelineService` 只保留阶段顺序与失败归类，三类执行下沉——`ChunkSplitter`（切分与分片落库）、`IndexTaskLifecycle`（`t_kb_task` 状态机：开始/进度/成功/失败，重试复用同一行并累加 `retry_count`）、`VersionActivationHandler`（激活及其全部后续：标注继承 → 评测用例置陈旧 → 保留窗口清理 → 图谱失效）。后者刻意区别于 `DocumentVersionActivator`：激活器只守“单一 active 版本”不变式，聊天导入与手工回滚也复用它，那条不变式不能依赖任何后续步骤成功。
+- **中断续跑**：排队中的任务只在内存里，进程重启即丢失。`IndexRecoveryService` 找回长时间没有进展、又不在本进程登记表中的文档并重新提交；等待人工确认的文档和回收站文档不动；同一文档连续中断 3 次后标记失败。仅适用于单实例，见 `DURABLE-SCHEDULING-DECISION.md` §2。
 - **失败语义**：`PARSE_FAILED` 与 `INDEX_FAILED` 按异常错误码分流（运维据此判断该查解析服务还是索引链路）；构建失败一律把版本置 `BUILD_FAILED` 且绝不激活；`execute` 不向异步包装层抛出——状态已如实落库，再抛只会覆盖一条更准确的记录。
 - **标注跨版本（M4a + M9）**：`AnnotationInheritanceService` 按 chunk_text_hash 精确继承禁用类标注（新版本不自动继承其他标注）；M9 起 `AnnotationMigrationAdvisor`（domain 纯函数）以归一化字符 3-gram **Dice 系数**（对称指标——刻意不用评测的非对称重叠率）为待复核标注懒计算迁移建议（阈值 `kb.annotation.migration-min-score=0.35`、top 3、候选限同文档当前激活版本、短文本不推荐），`POST /api/v1/annotations/{id}/migrate` 人工逐条确认（仅禁用/编辑两类，幂等；刻意不做自动与批量迁移——误迁移代价大于逐条确认成本）。
 
@@ -202,7 +207,9 @@ kb-api ──► kb-app ──► kb-domain ──► kb-common
 
 | 池 | core/max/queue | 用途与设计理由 |
 |---|---|---|
-| `indexTaskExecutor` | `kb.index.concurrency`(4)/同/200 | 索引管线；刻意小 + 有界队列，防饿死控制台 |
+| `indexTaskExecutor` | `kb.index.concurrency`(4)/同/不限 | 索引管线；并发刻意小，防饿死控制台。队列里只有版本 id，有界队列反而会让批量导入在第 200 篇之后直接报错。停机时最多等 30 秒，未完成的由续跑扫描接上 |
+| `indexMaintenanceExecutor` | 1/1/1000 | 引擎残留清理、旧版本清理；独立出来避免排在大批量索引之后，队列满时丢弃，由检索自愈兜底 |
+| `recallTaskExecutor` | 4/16/**0** | 多库多路并行召回；CallerRuns，线程用尽时在请求线程执行 |
 | `retrievalTaskExecutor` | 4/16/**0** | 检索超时保护；队列为 0，宁可快速降级不排队 |
 | `evalTaskExecutor` | M4b/M4c 异步化后修复起 6/6/50 | 评测 run 监督；6 = 一次提交的配置矩阵上限，低于它会把控制台呈现为"一个动作"的矩阵悄悄串行化。case 级并发另由 `kb.eval.concurrency` 控制 |
 | `evalCaseTaskExecutor` | `kb.eval.concurrency`(4)/同/500 | 全部在跑评测的 case **全局**上限（非每 run）；CallerRuns 回压 |
@@ -222,6 +229,7 @@ kb-api ──► kb-app ──► kb-domain ──► kb-common
 | 任务 | 触发 | 职责 |
 |---|---|---|
 | `IndexSyncCompensationService` | fixedDelay 30s | 扫 FAILED + 超时 PENDING 同步行，按物理索引分组幂等重放 |
+| `IndexRecoveryService` | fixedDelay 60s | 续跑因进程中断而停住的解析、索引、重建与回滚（`INDEX_RECOVERY_*`） |
 | `EvalRunCompensationService` | fixedDelay 5min | 扫超过 `kb.eval.stuck-timeout-minutes`(120) 没动过的 PENDING/RUNNING 评测 run，改判 FAILED；**只改判不重跑**（`execute` 插 case 行前不清旧行，重跑会翻倍污染指标），且走 wrapper update 不走 `updateById`（不碰乐观锁版本，被早收的慢 run 自己那次写入仍能落地） |
 | `AlertEvaluator` | fixedDelay 60s | 任务连续失败 / 降级率 / 双写积压三类触发 + 静默期 |
 | `ApiAuditArchiveService` | cron 03:30 | 审计日志归档 MinIO → 分批物理删除 |
@@ -232,7 +240,7 @@ kb-api ──► kb-app ──► kb-domain ──► kb-common
 通用持久化任务调度当前仍不投入：`t_kb_task` 是状态事实而非竞争消费队列，其他定时器在多实例下也没有
 统一 lease/owner/heartbeat 语义。量化立项门槛和未来最小协议见 `DURABLE-SCHEDULING-DECISION.md`。
 
-### 3.8 数据模型（60 张业务表，Flyway V1-V34）
+### 3.8 数据模型（60 张业务表，Flyway V1-V37）
 
 全部 InnoDB，统一 `id / created_at / updated_at / lock_version / deleted`，审计字段由 `AuditFieldFiller` 填充，业务 ID 带类型前缀（kb/doc/dv/ck/task/img/upt/an/evds/evc/evr/evre/app/av/ak/aud/smp/rfb/si/ws/wcred/exts/usr/role/tnt/opa/ml/mfr/mpr/mn/mak）。
 
@@ -256,7 +264,7 @@ kb-api ──► kb-app ──► kb-domain ──► kb-common
 | V16（M15） | `t_kb_role` / `t_kb_permission` / `t_kb_user_role` / `t_kb_role_permission` / `t_kb_role_kb`（角色→知识库数据范围）；`t_kb_admin_user` 增 `user_id`/`display_name`/`email`/`source`/`status`，`password_hash` 改可空；内置 5 角色与 18 权限码随迁移落库，存量账号提为 SUPER_ADMIN |
 | V17（M16） | `t_kb_tenant`（内置默认租户种子化）/ `t_kb_doc_acl` / `t_kb_operation_audit`（含 username 冗余列）；6 张根聚合表增 `tenant_id`（存量行靠列 DEFAULT 划入默认租户）；`t_kb_document` 增 `visibility`、`t_kb_user_role` 增 `granted_by`、`t_kb_retrieval_feedback` 增 `channel`/`end_user_id` |
 | V18（M17） | `t_kb_web_source` 增 `render_js`（JS 渲染抓取开关，默认 0 静态抓取） |
-| V19（M18） | `t_kb_web_credential`（站点级认证凭据；BASIC/HEADER 两类，secret 刻意明文存储、读接口永不回传）。**建表时 host 全局唯一，V22 已收缩为租户内唯一** |
+| V19（M18） | `t_kb_web_credential`（站点级认证凭据；BASIC/HEADER 两类，secret 可加密存储（见 V37）、读接口永不回传）。**建表时 host 全局唯一，V22 已收缩为租户内唯一** |
 | V20（M19） | 记忆库 6 张表：`t_kb_memory_library` / `t_kb_memory_fragment_rule`（instruction_type/auto_update/expire_days/extract_version/builtin）/ `t_kb_memory_profile_rule`（fields 整体存 JSON 数组）/ `t_kb_memory_node`（idx_library_user）/ `t_kb_memory_profile`（uk_rule_user 唯一键 upsert）/ `t_kb_memory_app_key`（明文 `kb-mk-*`，只存 SHA-256 摘要 + 展示前缀）；权限种子 `memory:read`/`memory:write` |
 | V21（M19 后修复） | `t_kb_memory_library` 增 `tenant_id`（存量行靠列 DEFAULT 划入默认租户）+ `idx_tenant` —— V20 建表时漏了 M16 的租户层，多租户部署下任何租户持 `memory:read` 即可列出全部署记忆库、`memory:write` 可改删他人的库与 Memory Key。记忆库是 memory 域的根聚合表，五张从属表（片段/画像规则、节点、画像、Key）经 `library_id` 归属租户，故只加这一列；配套把它加进 `KbTenantLineHandler.FENCED_TABLES`，并由 `MemoryLibraryGuard` 让每个管理端入口先解析库（见 §7.2） |
 | V22（M18 后修复） | `t_kb_web_credential` 增 `tenant_id`（存量行靠列 DEFAULT 划入默认租户），`uk_host(host)` 收缩为 `uk_tenant_host(tenant_id, host)` —— V19 建表时漏了 M16 的租户层。缺陷两面：管理面任何租户持 `system:config` 可改删停用他人凭据；抓取面凭据按 host 全局查找，B 租户给自己的 WebSource 登记一个同 host URL，夜里的同步就会把 A 租户的密码发到那个请求上。配套把表加进 `KbTenantLineHandler.FENCED_TABLES`（只覆盖管理面），抓取面由 `WebCredentialService#resolveFor(tenantId, host)` 的显式租户谓词覆盖 —— 同步跑在无主体线程上，围栏在那条线程整条跳过（见 §7.2 与 M16 契约 §1.3） |
@@ -272,6 +280,9 @@ kb-api ──► kb-app ──► kb-domain ──► kb-common
 | V32（质量问题引用索引） | `t_kb_quality_issue` 加 `(dataset_id, deleted)`、`(case_id, deleted)` 索引 |
 | V33（最近访问） | `t_kb_resource_visit`（首页最近访问） |
 | V34（来源健康） | `t_kb_web_source` / `t_kb_ext_source` 加 `last_success_at` / `last_content_change_at` |
+| V35（文档标签） | `t_kb_document` 加 `tag_ids`；修改标签只更新引擎中的 `tag_ids` 字段，不重新索引，也不影响发布快照 |
+| V36（索引续跑） | `t_kb_task` 加 `interrupted_count`（连续中断次数，成功后归零） |
+| V37（凭据加密） | `t_kb_ext_source.secret_key`、`t_kb_web_credential.secret` 扩宽到 2048 以容纳密文 |
 
 引擎侧可过滤字段全集（Qdrant 标量 / ES filter，建索引时显式声明）：`kb_id`、`doc_id`、`document_version_id`、`enabled`、`parent_id`、`chunk_type`、`tag_ids`、`session_id`、`sender`、`msg_time`、`chunk_seq`；其余 metadata 只存 MySQL。新增可过滤维度视为 schema 变更，走索引重建迁移。
 
@@ -386,7 +397,7 @@ Vite 8 + React 18 + TypeScript 6 + Ant Design 5 + react-router-dom 7 + axios；l
 | `scripts/benchmark.sh` | 纯 bash+curl 压测（P50/P95/P99），验收口径 P95<2s；`seed-bench.py` 零 Key 直灌 10 万分片种子数据 |
 | `demo/` | 4 篇原创文档（md/docx/pdf/xlsx 各一，字节级可复现生成）+ `eval-cases.json`（10 条，含文档级锚定图片 case，按文件名+content_hash 关联导入） |
 | `mappings/` | 聊天记录列名映射模板分发（memotrace 等） |
-| `docs/` | 需求文档、M1-M26 契约与专题文档、OpenAPI（`kb-server.yaml` 0.29.0-split-quality / `kb-parser.yaml` 0.14.0-m14）、持久化调度投入决策、备份恢复手册、本文档与 `FLOWS.md`；调用方接入文档另见主仓 `docs/MCP接入指南.md` |
+| `docs/` | 需求文档、M1-M26 契约与专题文档、OpenAPI（`kb-server.yaml` 0.30.0-resilience / `kb-parser.yaml` 0.14.0-m14）、持久化调度投入决策、备份恢复手册、本文档与 `FLOWS.md`；调用方接入文档另见主仓 `docs/MCP接入指南.md` |
 
 ---
 
@@ -425,6 +436,9 @@ Vite 8 + React 18 + TypeScript 6 + Ant Design 5 + react-router-dom 7 + axios；l
 - **围栏放行分支的代价不是隔离，是可辨识性**（M15/M16 后修复，角色列表）：`t_kb_admin_user` 与 `t_kb_role` 是 `OPERATOR_UNFENCED_TABLES` 的两张表，持 `tenant:manage` 的平台运维读它们不带租户条件——这个放行是必需的（不放行，新建的租户就没人能给它建首个账号、授首个角色），也是安全的（写侧仍各自解析）。漏的是**返回体让运维认不出自己在看谁家的行**：`TenantService#copyBuiltinRoles` 给每个新租户照抄五个内置角色，`SUPER_ADMIN`/`KB_ADMIN`/`EDITOR`/`REVIEWER`/`VIEWER` 于是每户一份、`code` 与 `name` 全同，而 `RoleResponse` 只有 `role_id` 能区分——控制台角色管理页因此呈现为一张"每个内置角色重复 N 遍"的表，编辑哪一行全凭运气。补 `tenant_id` 并在持 `tenant:manage` 时多渲染一列"所属租户"。**判据**：凡是给某类调用方开了跨租户可见的口子，就要检查返回体里有没有一个字段能把看到的行归属回去；隔离做对了、可辨识性没做，用户侧的观感是"系统出了重复数据"，而运维的下一步操作是在猜。用户表本来就带 `tenant_id`（M16 随移户功能一并给了列），角色表是同一条规则漏掉的那一半。
 - **MCP 是第二种 transport，不是第二种身份**（M20/M22）：两个 MCP 路径先经专用 Origin 白名单过滤，再进入既有 `kb-sk-*` / `kb-mk-*` 鉴权、授权范围、限流与审计管线；无新增凭据面。旧版协议错误保持 HTTP 200，现代版按规范使用 400/404，401/429 仍为 REST 信封（见 §3.9）。
 - **Prompt 注入四防线**：①生成/judge prompt 固定分隔符包裹资料原文；②LLM 切分输出强校验（非法降级按长度切）；③路由白名单交集裁决；④改写结果仅作检索词。
+- **服务端出站请求的防护**：`UrlGuard` 在登记时校验一次，并作为 OkHttp 的 DNS 解析器在每次建立连接时再校验一次，连接只使用通过校验的地址。网页抓取拒绝全部内网与保留网段；外部数据源默认允许内网对象存储（`EXT_SOURCE_ALLOW_INTERNAL_ADDRESS`），但云厂商元数据地址始终拒绝。JS 渲染与 HTTP 代理场景不经过这个解析器，需靠出站网络策略隔离。
+- **第三方凭据加密**：设置 `KB_CREDENTIAL_ENCRYPTION_KEY` 后，对象存储密钥与站点凭据以 AES-256-GCM 加密入库，启动时自动加密历史明文。密钥格式错误时拒绝启动；缺失或不匹配时读取报错，不会把密文当成密码发出去。它防的是数据库或备份单独泄露，防不住同时拿到环境变量的人。
+- **中间件端口默认只绑定本机**：compose 发布的端口统一以 `KB_BIND_ADDRESS`（默认 `127.0.0.1`）为前缀，由 `validate_config.py` 强制。lite 模式的 Elasticsearch 没有鉴权，绑定到所有网卡等于公开全部正文。
 - 解析侧基线：magic number 校验、zip-slip/炸弹、XXE（defusedxml）、SSRF（解析期零出站）；前端零 `dangerouslySetInnerHTML`；聊天导入默认脱敏（手机号/身份证/银行卡 16-19 位）；审计 query 无条件脱敏；MinIO 私有桶 + 限时预签名 URL。
 
 ### 7.3 可观测
@@ -440,6 +454,8 @@ Vite 8 + React 18 + TypeScript 6 + Ant Design 5 + react-router-dom 7 + axios；l
 |---|---|
 | 事务内触发异步读不到未提交行 | `afterCommit` 提交管线（仅 2 处，模式统一） |
 | 双写部分失败 | 先写 PENDING 同步行再调引擎；30s 补偿扫描按物理索引重放 |
+| 进程中断留下半成品 | 进程内登记在处理的版本，扫描时把没有进展又未登记的重新提交；重复执行由先写后删保证幂等 |
+| 远程模型调用占用事务 | 分片编辑、合并、拆分先算向量再开事务 |
 | 删除留空洞 vs 重复 | 先写后删（新引擎文档事务内写、旧文档删除挂 afterCommit）：回滚宁留可见重复、不留补偿看不见的空洞 |
 | 回填与在线写竞态 | 双目标写入期 + updated_at 水位二次校验补写 |
 | 快照与实时索引互踩 | 快照索引不挂别名、自愈/补偿/重建只作用实时别名；禁用广播前 indexExists 探测（M7 验收修复） |

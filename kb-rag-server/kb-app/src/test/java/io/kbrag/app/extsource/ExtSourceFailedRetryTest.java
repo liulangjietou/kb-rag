@@ -1,5 +1,6 @@
 package io.kbrag.app.extsource;
 
+import io.kbrag.app.security.CredentialCipher;
 import io.kbrag.app.document.DocumentService;
 import io.kbrag.app.document.UploadOutcome;
 import io.kbrag.app.kb.KnowledgeBaseService;
@@ -53,7 +54,8 @@ class ExtSourceFailedRetryTest {
         var base = new KnowledgeBase(); base.setKbId("kb_one"); base.setTenantId("tenant_one");
         when(bases.find("kb_one")).thenReturn(base);
         service = new ExtSourceService(sources, items, mock(DocumentMapper.class), documents, bases, router,
-                mock(BizIdGenerator.class), properties, mock(KbMetrics.class));
+                mock(BizIdGenerator.class), properties, mock(KbMetrics.class),
+                new CredentialCipher(new KbProperties()));
         source.setId(1L); source.setSourceId("source_one"); source.setKbId("kb_one"); source.setSourceType("s3");
         when(sources.selectOne(any())).thenReturn(source);
         failed = item("failed.md", ExtSourceItemStatus.FAILED);

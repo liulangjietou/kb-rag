@@ -5,7 +5,7 @@
 #
 # 与 scripts/backup.sh 配对使用：读取一份 backup.sh 产出的 <备份目录>（形如
 # ./backup/20260726T120000Z/，含 mysql/*.sql.gz + es-snapshot.json + minio/<bucket>/
-# + manifest.json），按 MySQL -> Elasticsearch -> MinIO 顺序原地恢复，覆盖当前环境的
+# + manifest.json），按 MySQL -> Elasticsearch -> MinIO -> Qdrant（可选）顺序原地恢复，覆盖当前环境的
 # 全部数据（docs/M6-CONTRACTS.md §3 / §4 验收⑥「备份-删库-恢复-检索可用」演练用）。
 #
 # 恢复顺序固定为 MySQL -> ES -> MinIO 的原因：
@@ -294,7 +294,7 @@ restore_qdrant() {
     log_info "restoring Qdrant collection [${col}] from ${snap}"
     local up_code
     up_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time "${QDRANT_RESTORE_TIMEOUT_SEC}" \
-      -X POST "${auth_args[@]}" \
+      -X POST ${auth_args[@]+"${auth_args[@]}"} \
       -F "snapshot=@${snap}" \
       "${QDRANT_URI}/collections/${col}/snapshots/upload?priority=snapshot")"
     if [[ "${up_code}" != "200" ]]; then
@@ -302,7 +302,35 @@ restore_qdrant() {
       return 1
     fi
   done
+  restore_qdrant_aliases "${qdrant_dir}" || return 1
   log_info "qdrant restore done: ${#snaps[@]} collections"
+}
+
+# Qdrant 的集合快照不含别名，而应用读写一律走别名，因此必须单独重建。
+# 映射取自刚恢复的 t_kb_index_registry（别名切换的唯一事实源），早于本次改动的旧备份同样适用。
+restore_qdrant_aliases() {
+  local qdrant_dir="$1"
+  local mappings
+  if ! mappings="$(docker exec -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" "${MYSQL_CONTAINER}" \
+    mysql -uroot -N -B -e "SELECT alias_name, physical_index_name FROM \`${MYSQL_DB}\`.t_kb_index_registry WHERE engine = 'qdrant' AND is_current = 1 AND status = 'ACTIVE' AND deleted = 0 ORDER BY id;")"; then
+    log_error "failed to read index aliases from ${MYSQL_DB}.t_kb_index_registry"
+    return 1
+  fi
+  local alias collection code bound=0
+  while IFS=$'\t' read -r alias collection; do
+    # 登记过但备份里没有的集合跳过：绑定一个不存在的集合会让整个请求失败
+    [[ -n "${alias}" && -f "${qdrant_dir}/${collection}.snapshot" ]] || continue
+    code="$(curl -s -o /dev/null -w '%{http_code}' \
+      -X POST ${auth_args[@]+"${auth_args[@]}"} -H 'Content-Type: application/json' \
+      -d "{\"actions\":[{\"delete_alias\":{\"alias_name\":\"${alias}\"}},{\"create_alias\":{\"collection_name\":\"${collection}\",\"alias_name\":\"${alias}\"}}]}" \
+      "${QDRANT_URI}/collections/aliases")"
+    if [[ "${code}" != "200" ]]; then
+      log_error "qdrant alias restore failed: ${alias} -> ${collection} (http ${code})"
+      return 1
+    fi
+    bound=$((bound + 1))
+  done <<< "${mappings}"
+  log_info "qdrant aliases rebuilt: ${bound}"
 }
 
 restore_mysql  || { log_error "restore aborted at MySQL stage"; exit 1; }

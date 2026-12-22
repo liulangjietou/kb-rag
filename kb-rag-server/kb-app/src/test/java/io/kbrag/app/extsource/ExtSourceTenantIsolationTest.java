@@ -1,5 +1,6 @@
 package io.kbrag.app.extsource;
 
+import io.kbrag.app.security.CredentialCipher;
 import io.kbrag.app.document.DocumentService;
 import io.kbrag.app.kb.KnowledgeBaseService;
 import io.kbrag.app.metrics.KbMetrics;
@@ -66,7 +67,8 @@ class ExtSourceTenantIsolationTest {
         connectorRouter = mock(ConnectorRouter.class);
         service = new ExtSourceService(extSourceMapper, extSourceItemMapper, mock(DocumentMapper.class),
                 mock(DocumentService.class), knowledgeBaseService, connectorRouter,
-                mock(BizIdGenerator.class), new KbProperties(), mock(KbMetrics.class));
+                mock(BizIdGenerator.class), new KbProperties(), mock(KbMetrics.class),
+                new CredentialCipher(new KbProperties()));
     }
 
     @Test

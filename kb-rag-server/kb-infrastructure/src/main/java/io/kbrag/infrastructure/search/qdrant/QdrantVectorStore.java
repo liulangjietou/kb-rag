@@ -186,15 +186,31 @@ public class QdrantVectorStore implements VectorStore {
      */
     @Override
     public void updateEnabled(String alias, List<String> chunkIds, boolean enabled) {
+        setPayload(alias, chunkIds, Map.of(IndexFields.ENABLED, enabled));
+    }
+
+    @Override
+    public void updateTagIds(String alias, List<String> chunkIds, List<String> tagIds) {
+        setPayload(alias, chunkIds, Map.of(IndexFields.TAG_IDS, tagIds));
+    }
+
+    /**
+     * 局部更新点的 payload 字段，向量与其他字段保持不变。
+     *
+     * <p>用 {@code has_id} 过滤而不是 {@code points} 列表：开关会广播到所有快照，其中必然有不包含该分片的
+     * 集合，而 {@code points} 里只要有一个点不存在，Qdrant 就会把整个请求报成失败。
+     */
+    private void setPayload(String alias, List<String> chunkIds, Map<String, Object> payload) {
         if (CollectionUtils.isEmpty(chunkIds)) {
             return;
         }
         post("/collections/" + alias + "/points/payload?wait=true",
-                Map.of("payload", Map.of(IndexFields.ENABLED, enabled),
-                        "points", chunkIds.stream().map(this::pointId).toList()),
-                "update enabled");
-        log.info("qdrant enabled flag updated, collection={}, enabled={}, chunks={}",
-                alias, enabled, chunkIds.size());
+                Map.of("payload", payload,
+                        "filter", Map.of("must", List.of(
+                                Map.of("has_id", chunkIds.stream().map(this::pointId).toList())))),
+                "update payload");
+        log.info("qdrant payload updated, collection={}, fields={}, chunks={}",
+                alias, payload.keySet(), chunkIds.size());
     }
 
     /**

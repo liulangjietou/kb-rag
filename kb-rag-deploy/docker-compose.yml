@@ -40,8 +40,8 @@ services:
     volumes:
       - kb_rag_qdrant_data:/qdrant/storage
     ports:
-      - "${QDRANT_PORT:-6333}:6333"
-      - "${QDRANT_GRPC_PORT:-6334}:6334"
+      - "${KB_BIND_ADDRESS:-127.0.0.1}:${QDRANT_PORT:-6333}:6333"
+      - "${KB_BIND_ADDRESS:-127.0.0.1}:${QDRANT_GRPC_PORT:-6334}:6334"
     healthcheck:
       # 镜像内没有 curl/wget，用 bash 的 /dev/tcp 直接发一个 HTTP 请求探活
       test: ["CMD", "bash", "-c",
@@ -70,7 +70,7 @@ services:
       - optional
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-}", "--appendonly", "yes"]
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "${KB_BIND_ADDRESS:-127.0.0.1}:${REDIS_PORT:-6379}:6379"
     volumes:
       - kb_rag_redis_data:/data
     healthcheck:

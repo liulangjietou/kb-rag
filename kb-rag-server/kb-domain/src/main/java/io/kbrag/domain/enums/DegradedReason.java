@@ -34,6 +34,9 @@ public enum DegradedReason {
     /** No embedding provider configured or vector route unusable, BM25 single route. */
     VECTOR_ROUTE_UNAVAILABLE("vector_route_unavailable"),
 
+    /** 全文引擎查询失败，本次由向量单路应答；两路同时失败时检索直接报错，不会出现该标记。 */
+    BM25_ROUTE_UNAVAILABLE("bm25_route_unavailable"),
+
     /** Router white list not matched, all linked knowledge bases were searched. */
     ROUTE_FALLBACK_ALL("route_fallback_all"),
 

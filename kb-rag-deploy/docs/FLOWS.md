@@ -20,7 +20,7 @@ sequenceDiagram
     participant S as kb-server(DocumentService)
     participant M as MinIO
     participant DB as MySQL
-    participant P as IndexPipelineService(@Async)
+    participant P as IndexPipelineService(异步派发)
     participant PA as kb-parser
     participant V as VisionProvider
     participant E as ES / Qdrant
@@ -106,8 +106,8 @@ flowchart TD
     RT1 -- 命中 --> CTX
     RT1 -- 未命中/失败 --> DG2[degraded: route_fallback_all<br/>检索全部关联库] --> CTX
     CTX[RetrievalIndexContextResolver<br/>RELEASED→快照索引+固化可见集<br/>其他→实时别名+激活集合<br/>快照缺失→degraded: snapshot_index_missing 回退实时]
-    CTX --> R1[向量路召回 recall_top_k<br/>零 Key→degraded: vector_route_unavailable]
-    CTX --> R2[BM25 路召回 recall_top_k]
+    CTX --> R1[向量路召回 recall_top_k<br/>零 Key/调用失败→degraded: vector_route_unavailable]
+    CTX --> R2[BM25 路召回 recall_top_k<br/>引擎失败→degraded: bm25_route_unavailable]
     CTX --> R3[图路召回 M7<br/>切词→Neo4j fulltext→N跳→溯源chunk<br/>Neo4j 不可达→degraded: graph_route_unavailable<br/>快照上下文直接关闭不记降级]
     R1 & R2 & R3 --> F[库内融合 FusionRouter<br/>RRF k=60 / 加权min-max归一化<br/>开图路强制RRF]
     F --> XKB{多库?}

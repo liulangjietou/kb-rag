@@ -6,10 +6,14 @@
 
 ### Fixed
 
+- 检索调试与问答的降级提示补上 `bm25_route_unavailable`（全文检索不可用），此前会直接显示英文代码。
+
 - 索引配置抽屉删光扩展名覆盖行时发送 `split_strategy_by_ext: {}`（此前发 `undefined`，服务端会保留旧映射，无法清空）；
   开启父子分片时扩展名覆盖的策略下拉只允许定长切分，残留非定长覆盖时给出提示，避免保存时才撞上 `INVALID_PARAM`。
 
 ### Added
+
+- `Dockerfile` 与 nginx 配置：静态文件、前端路由回退、`/api/` 转发，问答流不缓冲。
 
 - 索引配置抽屉支持 `embedding_semantic`、`table_row` 两个切分策略及按扩展名覆盖（`IndexConfigDrawer.tsx`）。
 - 系统设置新增「质量自动化」页（`QualityAutomationTab`），控制员工「需改进」评价是否自动创建质量问题，默认关闭；

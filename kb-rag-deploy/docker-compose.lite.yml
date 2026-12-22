@@ -3,6 +3,7 @@
 # 只拉起 M1 必需的最小依赖集：MySQL + Elasticsearch（同时承担 BM25 与向量检索，
 # 见需求文档 §5 D16）+ MinIO。kb-rag-server / kb-rag-parser 在 M1 阶段直接跑在宿主机
 # （见 docs/M1-CONTRACTS.md §0），因此这里把各服务端口发布到 127.0.0.1，方便宿主机进程连接。
+# Elasticsearch 未启用鉴权，应用部署在另一台机器时才用 KB_BIND_ADDRESS 放开，并务必配合防火墙。
 #
 # 用法：
 #   cp .env.example .env    # 按需修改，至少设置各项密码
@@ -34,7 +35,7 @@ services:
       - --default-authentication-plugin=mysql_native_password
     ports:
       # 宿主机侧用 13306，避开本机可能已有的 MySQL 默认端口；容器内仍监听标准 3306
-      - "${MYSQL_PORT:-13306}:3306"
+      - "${KB_BIND_ADDRESS:-127.0.0.1}:${MYSQL_PORT:-13306}:3306"
     volumes:
       - kb_rag_mysql_data:/var/lib/mysql
     healthcheck:
@@ -71,7 +72,7 @@ services:
         soft: 65536
         hard: 65536
     ports:
-      - "${ES_PORT:-9200}:9200"
+      - "${KB_BIND_ADDRESS:-127.0.0.1}:${ES_PORT:-9200}:9200"
     volumes:
       - kb_rag_es_data:/usr/share/elasticsearch/data
       # M6：备份/恢复演练用的快照仓库目录，bind mount 到宿主机 ./backup/es-repo，
@@ -97,8 +98,8 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-CHANGE_ME_minio_secret_key}
     command: server /data --console-address ":9001"
     ports:
-      - "${MINIO_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "${KB_BIND_ADDRESS:-127.0.0.1}:${MINIO_PORT:-9000}:9000"
+      - "${KB_BIND_ADDRESS:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - kb_rag_minio_data:/data
     healthcheck:
@@ -125,8 +126,8 @@ services:
       NEO4J_server_memory_heap_max__size: ${NEO4J_HEAP:-512m}
       NEO4J_server_memory_pagecache_size: ${NEO4J_PAGECACHE:-256m}
     ports:
-      - "${NEO4J_BOLT_PORT:-7687}:7687"
-      - "${NEO4J_HTTP_PORT:-7474}:7474"
+      - "${KB_BIND_ADDRESS:-127.0.0.1}:${NEO4J_BOLT_PORT:-7687}:7687"
+      - "${KB_BIND_ADDRESS:-127.0.0.1}:${NEO4J_HTTP_PORT:-7474}:7474"
     volumes:
       - kb_rag_neo4j_data:/data
     healthcheck:

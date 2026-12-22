@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -176,6 +177,32 @@ class HttpWebPageFetcherTest {
         assertThatThrownBy(() -> fetcher.fetch(anonymous(url("/locked"))))
                 .isInstanceOf(WebAuthException.class)
                 .hasMessageContaining("401");
+    }
+
+    @Test
+    void shouldConnectOnlyToTheAddressTheGuardApproved() {
+        respond("/page", 200, "text/html", "ok".getBytes(StandardCharsets.UTF_8));
+        List<String> resolved = new ArrayList<>();
+        UrlGuard rebindingGuard = new UrlGuard(properties) {
+            @Override
+            public URI validate(String url) {
+                // 校验时域名还指向公网。
+                return URI.create(url);
+            }
+
+            @Override
+            public List<InetAddress> resolveAllowed(String host) {
+                resolved.add(host);
+                return super.resolveAllowed(host);
+            }
+        };
+        String page = "http://localhost:" + server.getAddress().getPort() + "/page";
+
+        // 连接时再次解析到了内网地址：必须在建立连接之前拒绝，而不是只相信先前的校验。
+        assertThatThrownBy(() -> new HttpWebPageFetcher(rebindingGuard, properties).fetch(anonymous(page)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("内网");
+        assertThat(resolved).containsExactly("localhost");
     }
 
     /** An anonymous fetch request: no credential, no rendering - the M12 baseline. */

@@ -218,6 +218,9 @@ public class MultimodalRetrievalService {
         if (command.getQuery() == null || command.getQuery().isBlank()) {
             return false;
         }
+        if (MapUtils.isNotEmpty(command.getIndexOverride())) {
+            return false;
+        }
         return targets.stream().anyMatch(target ->
                 multimodalIndexManager.multimodalAlias(target.kbId(), target.indexConfig()) != null);
     }

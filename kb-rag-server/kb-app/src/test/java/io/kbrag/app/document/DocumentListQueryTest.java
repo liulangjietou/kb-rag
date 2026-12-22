@@ -65,7 +65,7 @@ class DocumentListQueryTest {
         configuration.addMapper(DocumentMapper.class);
         session = new MybatisSqlSessionFactoryBuilder().build(configuration).openSession(true);
         service = new DocumentService(session.getMapper(DocumentMapper.class), null, null, null, null,
-                null, null, null, mock(KnowledgeBaseService.class), null, null, null, null, null);
+                null, null, null, mock(KnowledgeBaseService.class), null, null, null, null, null, null);
     }
 
     @AfterEach

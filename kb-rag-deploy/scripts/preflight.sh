@@ -129,6 +129,12 @@ check_port() {
   fi
 }
 
+# Elasticsearch 未启用鉴权，绑定到非回环地址必须是知情的选择，因此明确提示而不阻断
+KB_BIND_ADDRESS="${KB_BIND_ADDRESS:-127.0.0.1}"
+if [[ "${KB_BIND_ADDRESS}" != "127.0.0.1" && "${KB_BIND_ADDRESS}" != "::1" ]]; then
+  log_info "middleware ports are published on ${KB_BIND_ADDRESS}; Elasticsearch has no authentication, restrict access with a firewall"
+fi
+
 check_port "MySQL"           "${MYSQL_PORT:-13306}"
 check_port "Elasticsearch"   "${ES_PORT:-9200}"
 check_port "MinIO API"       "${MINIO_PORT:-9000}"

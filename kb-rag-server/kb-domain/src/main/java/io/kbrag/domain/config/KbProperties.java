@@ -126,6 +126,21 @@ public class KbProperties {
     /** Where volatile shared state lives, see the requirements doc section 5 "Redis 职责边界". */
     private Cache cache = new Cache();
 
+    /** 敏感数据保护。 */
+    private Security security = new Security();
+
+    /**
+     * 敏感数据保护。
+     */
+    @Getter
+    @Setter
+    @ToString(exclude = "credentialEncryptionKey")
+    public static class Security {
+
+        /** 第三方凭据的加密密钥，base64 编码的 32 字节；留空则按明文存储。 */
+        private String credentialEncryptionKey = "";
+    }
+
     /**
      * 易失性共享状态的存放位置。
      *
@@ -279,6 +294,14 @@ public class KbProperties {
 
         /** Connect and read budget of one connector call. */
         private int fetchTimeoutMs = 30000;
+
+        /**
+         * 是否允许对象存储 endpoint 指向内网地址。
+         *
+         * <p>默认允许：自建 MinIO 的合法地址本来就在内网。数据源可由不完全可信的人登记时应关闭；
+         * 云元数据地址始终拒绝，不受此开关影响。
+         */
+        private boolean allowInternalAddress = true;
 
         /** 远端对象消失且全量列举未截断时，是否自动将绑定文档移入知识库回收站（默认关闭保持弱绑定兼容）。 */
         private boolean trashOnVanished = false;
@@ -1052,6 +1075,23 @@ public class KbProperties {
          * 分摊那几路嵌入而不是各占一份。
          */
         private int concurrency = 4;
+
+        /** 是否自动续跑因进程退出而中断的索引任务。 */
+        private boolean recoveryEnabled = true;
+
+        /**
+         * 任务多久没有推进才视为中断，单位分钟。
+         *
+         * <p>本进程正在处理的任务由内存登记排除，不受此值影响；它防的是另一个实例仍在处理的情况，多实例
+         * 部署时应大于单个阶段的最长耗时。
+         */
+        private int recoveryTimeoutMinutes = 10;
+
+        /** 单轮最多续跑几篇文档。 */
+        private int recoveryBatchSize = 50;
+
+        /** 同一篇文档连续中断几次后停止续跑，避免有问题的文档反复拖垮进程。 */
+        private int maxInterruptions = 3;
     }
 
     /**
