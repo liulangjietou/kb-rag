@@ -31,6 +31,8 @@ MinIO（对象存储）/ Neo4j（可选，图检索）构建，全部通过 dock
 - [四仓库说明](#四仓库说明)
 - [部署模式与资源要求](#部署模式与资源要求)
 - [环境变量](#环境变量)
+  - [端口与安全相关变量](#端口与安全相关变量)
+- [应用容器化部署](#应用容器化部署)
 - [中文分词（IK）](#中文分词ik)
   - [启用 ik（M2）](#启用-ikm2)
 - [压测（M2）](#压测m2)
@@ -73,8 +75,8 @@ docker compose -f docker-compose.lite.yml up -d
 docker compose -f docker-compose.lite.yml ps   # 确认 mysql/elasticsearch/minio 均 healthy
 ```
 
-随后按 kb-rag-server / kb-rag-web 各自仓库的 README 启动应用层（M1 阶段应用直接跑在
-宿主机，端口约定见 [`docs/M1-CONTRACTS.md` §0](docs/M1-CONTRACTS.md)：kb-rag-server
+随后按 kb-rag-server / kb-rag-web 各自的 README 启动应用层（直接跑在宿主机，或见
+[应用容器化部署](#应用容器化部署)；端口约定见 [`docs/M1-CONTRACTS.md` §0](docs/M1-CONTRACTS.md)：kb-rag-server
 `20000` / kb-rag-parser `20001` / kb-rag-web dev `20002`）。
 
 ### 路径二：填 DASHSCOPE_API_KEY 获得全功能
@@ -135,8 +137,8 @@ lite → full 的索引迁移路径（切 `VECTOR_ENGINE=qdrant` 后从 MySQL �
 
 kb-rag-parser 另分 CPU 档（最低 8GB 内存，100 页解析 SLA < 30min）与 GPU 档
 （≥8GB 显存，100 页 < 5min），详见需求文档 §5 资源要求矩阵；kb-rag-parser 的
-containerize 与内存限制配置随后续里程碑（kb-rag-parser 仓库自带 Dockerfile）落地，
-不在本仓库 M1 交付范围内。
+镜像由其自带的 Dockerfile 构建，本仓库的 compose 只编排中间件，应用容器的启动方式见
+[应用容器化部署](#应用容器化部署)。
 
 ## 环境变量
 
@@ -151,6 +153,18 @@ containerize 与内存限制配置随后续里程碑（kb-rag-parser 仓库自�
 中间件初始化密码仍以 `CHANGE_ME_*` 作为必改占位符，**`scripts/preflight.sh` 会在启动前
 拦截仍在使用占位口令的情况**。可选应用能力的密钥（模型、SMTP、邮箱注册 HMAC）则默认
 留空，由各能力在唯一装配边界安全关闭；不要把任何真实密钥提交到 `.env.example` 或版本库。
+
+### 端口与安全相关变量
+
+| 变量 | 默认值 | 何时需要改 |
+| --- | --- | --- |
+| `KB_BIND_ADDRESS` | `127.0.0.1` | 中间件与应用不在同一台机器时改为内网地址。lite 模式的 Elasticsearch 没有鉴权，改之前先用防火墙限制来源 |
+| `KB_CREDENTIAL_ENCRYPTION_KEY` | 空（凭据明文入库） | 生产环境建议设置，用 `openssl rand -base64 32` 生成，与数据库备份分开保管。启用后更换或丢失密钥，需要重新录入外部数据源与站点凭据 |
+| `EXT_SOURCE_ALLOW_INTERNAL_ADDRESS` | `true` | 外部数据源都在公网时改为 `false`。云厂商元数据地址始终禁止访问 |
+| `EXT_SOURCE_TRASH_ON_VANISHED` | `false` | 希望远端删除的对象在知识库中同步移入回收站时改为 `true` |
+| `INDEX_RECOVERY_ENABLED` | `true` | 运行多个 server 实例时必须改为 `false`，否则会重复处理其他实例正在索引的文档 |
+| `INDEX_RECOVERY_TIMEOUT_MINUTES` | `10` | 单个文档的某一步处理经常超过 10 分钟时调大 |
+| `INDEX_MAX_INTERRUPTIONS` | `3` | 连续中断多少次后不再自动续跑 |
 
 ### 邮箱注册与管理员审核（M26）
 
@@ -180,6 +194,47 @@ ADMIN_MAIL_LOGIN_URL=https://<控制台域名>/login
 邮件 outbox；它不是管理员人工驳回，申请人可以重新验证邮箱再提交。验证码临时行按 24 小时/7 天两级
 保留规则物理清理，单轮默认容量 10,000 行，高于单实例提交入口 6,000 次/小时的理论上限。相关开关、
 批量与 cron 参数见 `.env.example`；生产不要长期关闭清理器。
+
+## 应用容器化部署
+
+compose 只编排中间件，三个应用各自构建镜像并加入同一网络。以下命令在本目录、中间件已经 `healthy` 之后执行，
+需要 bash 或 zsh。
+
+```bash
+docker build -t kb-rag-parser ../kb-rag-parse-java   # 或 ../kb-rag-parser，二选一
+docker build -t kb-rag-server ../kb-rag-server
+docker build -t kb-rag-web ../kb-rag-web
+```
+
+```bash
+docker run -d --name kb-rag-parser --network kb-rag-net --restart unless-stopped kb-rag-parser
+
+docker run -d --name kb-rag-server --network kb-rag-net --restart unless-stopped \
+  --env-file <(sed 's/="\(.*\)"$/=\1/' .env) \
+  -e MYSQL_HOST=kb-rag-mysql -e MYSQL_PORT=3306 -e ES_URI=http://kb-rag-es:9200 \
+  -e MINIO_ENDPOINT=http://kb-rag-minio:9000 -e PARSER_BASE_URL=http://kb-rag-parser:20001 \
+  -e WEB_IMPORT_RENDER_ENABLED=false kb-rag-server
+
+docker run -d --name kb-rag-web --network kb-rag-net --restart unless-stopped \
+  -p 20002:8080 -e KB_SERVER_ORIGIN=http://kb-rag-server:20000 kb-rag-web
+```
+
+检查启动结果，管理员初始密码也只在这份日志里打印一次：
+
+```bash
+docker exec kb-rag-server curl -fsS http://127.0.0.1:20003/actuator/health
+docker logs kb-rag-server 2>&1 | grep 'bootstrap administrator created'
+```
+
+使用前确认：
+
+- **环境文件**：`docker run --env-file` 不解析引号，`sed` 用来去掉定时表达式两侧的引号，否则 server 会启动失败。
+- **访问地址**：不是通过 `http://localhost:20002` 访问管理台时，把实际地址写入 `CORS_ALLOWED_ORIGINS`。
+- **客户端 IP**：把 `kb-rag-net` 的网段加入 `TRUSTED_PROXY_CIDRS`，否则审计与限流记录的都是 nginx 的地址。
+- **图片与原文件下载**：下载链接使用 `MINIO_ENDPOINT` 的地址。上面的容器名只在容器网络内可达，浏览器需要打开图片或下载原文件时，
+  改用浏览器与 server 都能访问的地址。
+- **full 模式**：另加 `-e QDRANT_URI=http://kb-rag-qdrant:6333`；启用 Neo4j 或 Redis 时同样改用容器名。
+- **JS 渲染**：镜像不含 Chromium，需要抓取前端渲染的网页时，请在宿主机上运行 server。
 
 ## 中文分词（IK）
 
@@ -310,6 +365,9 @@ P95 < 2s、完整链路（含 Query 改写）P95 < 3s**（见 docs/M2-CONTRACTS.
 - 经 `RELEASED` 版本发起的对外调用（含 rollback 重新发布的历史版本）固定检索这份
   快照与固化可见集，**回滚即刻恢复历史知识状态**；`TESTING` 灰度/chat-preview/
   管理台调试/评测仍走实时别名与当前激活集合，不受快照影响
+- 重建索引、编辑、合并或拆分分片都不影响已发布版本返回的正文；要让已发布版本停止返回某段内容，先禁用该分片，
+  或重新发布。删除文档会让内容从所有版本消失
+- 已发布版本不使用图谱与图片向量召回，两者只有实时数据
 - 快照索引被误删时降级为实时别名检索，并记 `degraded=snapshot_index_missing`
 - 按应用保留最近 3 个 `SUPERSEDED` 版本快照，超出的由定时任务清理物理索引并解除
   归档保护（pin）；`RELEASED` 快照永不清理
@@ -323,7 +381,7 @@ P95 < 2s、完整链路（含 Query 改写）P95 < 3s**（见 docs/M2-CONTRACTS.
 
 ```bash
 ./scripts/backup.sh                                   # mysqldump 全量 + ES 快照(kb_*) + MinIO 镜像
-./scripts/restore.sh ./backup/<UTC 时间戳> [--yes]     # 按 MySQL -> ES -> MinIO 顺序原地恢复
+./scripts/restore.sh ./backup/<UTC 时间戳> [--yes]     # 按 MySQL -> ES -> MinIO -> Qdrant 顺序原地恢复
 ```
 
 - 备份产物落地 `.env` 中的 `BACKUP_DIR`（默认 `./backup`）下的 `<UTC 时间戳>/` 子目录，
@@ -334,7 +392,8 @@ P95 < 2s、完整链路（含 Query 改写）P95 < 3s**（见 docs/M2-CONTRACTS.
 - 建议用 cron 每日调度（RPO 目标 ≤24h），示例见 `scripts/backup.sh` 文件头注释
 - **恢复顺序**：MySQL → Elasticsearch（先删 `kb_*` 索引再按快照 `_restore`）→ MinIO
   （`mc mirror --remove` 逆向镜像）；`restore.sh` 恢复前交互确认（`--yes` 跳过），
-  恢复后打印验证提示
+  恢复后打印验证提示。设置了 `QDRANT_URI` 时最后恢复 Qdrant 集合并重建别名
+- 备份不含 `KB_CREDENTIAL_ENCRYPTION_KEY`，需另行保管，否则恢复后要重新录入第三方凭据
 - RTO 不设硬指标，但需实测端到端恢复时长并写入部署文档；完整的 RPO 说明、脚本参数、
   恢复演练步骤清单见 [`docs/backup-restore.md`](docs/backup-restore.md)（M6 验收⑥
   "备份-删库-恢复-检索可用"演练照此文档执行）
@@ -548,7 +607,7 @@ python3 -c "import yaml, sys; yaml.safe_load(open(sys.argv[1]))" docs/openapi/kb
 
 ## 文档
 
-- [知识库需求文档（v1.25，唯一事实源）](docs/知识库需求文档.md)
+- [知识库需求文档（v1.27，唯一事实源）](docs/知识库需求文档.md)
 - [系统架构总览（ARCHITECTURE.md）](docs/ARCHITECTURE.md) /
   [核心流程图（FLOWS.md）](docs/FLOWS.md)
 - [M1](docs/M1-CONTRACTS.md) ~ [M26 开发契约](docs/M26-CONTRACTS.md)（按里程碑记录

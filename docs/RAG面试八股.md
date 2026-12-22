@@ -772,7 +772,8 @@ RAG 链路依赖多个外部服务（嵌入、重排、对话模型、视觉模�
 | `query_rewrite_timeout` / `_error` / `_unavailable` | 改写超时 / 失败 / 显式请求却没配模型 | 用原 query |
 | `route_fallback_all` | 路由白名单没命中或路由失败 | 搜全部绑定库 |
 | `snapshot_index_missing` | 发布快照索引不在了 | 走实时索引与当前激活集 |
-| `vector_route_unavailable` | 没有嵌入能力 | BM25 单路 |
+| `vector_route_unavailable` | 没有嵌入能力，或嵌入调用、向量引擎故障 | BM25 单路 |
+| `bm25_route_unavailable` | BM25 引擎故障 | 保留其余召回路 |
 | `graph_route_unavailable` | 图路开启但 Neo4j 未配置或不可达 | 只跑向量 + BM25 |
 | `mm_route_skipped` | 多模态路遇到加权融合（量纲不可比） | 跳过该路 |
 | `mm_route_unavailable` | 多模态嵌入失败或超时 | 跳过该路 |

@@ -130,7 +130,7 @@ Query 改写 → 多库路由 → 双路/三路召回（子片粒度）→ 库�
 - **强制过滤不可绕过**：各路召回必须在引擎侧过滤版本可见集与 `enabled=1`，由链路构建、请求参数碰不到；图路回溯的 chunk 在 MySQL 事实源二次复核同一谓词
 - **MySQL 是事实源**：正文一律从库里读，不从引擎读。引擎命中但事实源行已不存在 → 丢弃并异步自愈删除；行存在但被禁用 → 只从排序剔除，绝不删除
 
-`degraded` 取值见 `DegradedReason` 枚举，共 14 个：`query_rewrite_timeout` / `query_rewrite_error` / `query_rewrite_unavailable`、`rerank_timeout` / `rerank_error` / `rerank_unavailable`、`vector_route_unavailable`、`route_fallback_all`、`threshold_inactive`、`snapshot_index_missing`、`graph_route_unavailable`、`image_understanding_unavailable`、`mm_route_skipped`、`mm_route_unavailable`。
+`degraded` 取值见 `DegradedReason` 枚举，共 15 个：`query_rewrite_timeout` / `query_rewrite_error` / `query_rewrite_unavailable`、`rerank_timeout` / `rerank_error` / `rerank_unavailable`、`vector_route_unavailable`、`bm25_route_unavailable`、`route_fallback_all`、`threshold_inactive`、`snapshot_index_missing`、`graph_route_unavailable`、`image_understanding_unavailable`、`mm_route_skipped`、`mm_route_unavailable`。
 
 ## 索引命名与发布快照
 
@@ -234,15 +234,20 @@ QDRANT_IT=true QDRANT_IT_URI=http://127.0.0.1:6333 ES_IT=true ES_IT_URI=http://1
 docker build -t kb-rag-server .
 ```
 
-镜像以非 root 用户运行，不含 Chromium，因此默认关闭 JS 渲染（`WEB_IMPORT_RENDER_ENABLED=false`），相关来源退回静态抓取。
+镜像以非 root 用户运行，不含 Chromium，需要关闭 JS 渲染（`WEB_IMPORT_RENDER_ENABLED=false`），相关来源退回静态抓取。
 与中间件同机部署时加入 compose 的网络，并把地址改成容器名：
 
 ```bash
-docker run -d --name kb-rag-server --network kb-rag-net --env-file ../kb-rag-deploy/.env \
+docker run -d --name kb-rag-server --network kb-rag-net \
+  --env-file <(sed 's/="\(.*\)"$/=\1/' ../kb-rag-deploy/.env) \
+  -e WEB_IMPORT_RENDER_ENABLED=false \
   -e MYSQL_HOST=kb-rag-mysql -e MYSQL_PORT=3306 -e ES_URI=http://kb-rag-es:9200 \
   -e MINIO_ENDPOINT=http://kb-rag-minio:9000 -e PARSER_BASE_URL=http://kb-rag-parser:20001 \
   kb-rag-server
 ```
+
+`sed` 用来去掉定时表达式两侧的引号：`docker run --env-file` 不解析引号，直接传入会导致启动失败。`<( )` 需要在 bash 或 zsh 中执行。
+包含解析服务与管理台的完整步骤见[部署手册](../kb-rag-deploy/README.md#应用容器化部署)。
 
 预签名图片链接使用 `MINIO_ENDPOINT` 的地址，浏览器必须能访问到它；只在容器网络内可达时，图片无法在管理台显示。
 

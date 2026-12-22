@@ -39,13 +39,17 @@
 
 ### 3.1 文档入库
 
-`DocumentController` / 来源同步 → `IndexPipelineService` → `DocumentParserClient` → 清洗/脱敏 → `ChunkSplitter`（`SplitterRouter` 按 `resolveSplitStrategy(扩展名)` 选策略）→ `ChunkEmbedder` → `ChunkIndexWriter` 写 ES/Qdrant（同步行 `t_kb_chunk_index_sync`，失败由 `IndexSyncCompensationService` 补偿）→ `VersionActivationHandler` 激活文档版本。
+`DocumentController` / 来源同步 → `IndexPipelineService`（经 `IndexTaskDispatcher` 异步派发）→ `DocumentParserClient` → 清洗/脱敏 → `ChunkSplitter`（`SplitterRouter` 按 `resolveSplitStrategy(扩展名)` 选策略）→ `ChunkEmbedder` → `ChunkIndexWriter` 写 ES/Qdrant（同步行 `t_kb_chunk_index_sync`，失败由 `IndexSyncCompensationService` 补偿）→ `VersionActivationHandler` 激活文档版本。
 
-单测锚点：`IndexPipelineServiceTest`（管线阶段）、`IndexSyncCompensationServiceTest`、domain 层 `*SplitterTest`（如 `EmbeddingSemanticTextSplitterTest`、`TableRowTextSplitterTest`）。
+进程重启后由 `IndexRecoveryService` 续跑中断的文档；重新索引先写新分片，再移除旧分片。多模态向量由 `MultimodalIndexManager` 维护，跟随启停、标签和删除更新。
+
+单测锚点：`IndexPipelineServiceTest`（管线阶段）、`IndexRecoveryServiceTest`（中断续跑）、`IndexSyncCompensationServiceTest`、domain 层 `*SplitterTest`（如 `EmbeddingSemanticTextSplitterTest`、`TableRowTextSplitterTest`）。
 
 ### 3.2 检索与开放 API
 
 `KnowledgeApiService` / `RetrievalService` → `RewriteService` → `RoutingService` → 多路召回（`VectorStore` / `FulltextStore` / `GraphRetrievalService` / `MultimodalRetrievalService`）→ `FusionRouter` + `CrossKbRrfFusion` → `RerankService` → `ParentChildMerger` → `RetrievalNodeAssembler`。
+
+已发布版本走快照：索引由 `RetrievalIndexContextResolver` 决定，正文按分片 id 回 MySQL 读取，且包含已软删的行。改动分片的删除或更新逻辑前，先看 `RetainedChunkPersistenceTest`。
 
 单测锚点：`RetrievalServiceTest`、`RoutingServiceTest`、`RerankServiceTest`；契约测在 `kb-api/src/test` 的 `*ContractTest`。
 
@@ -61,11 +65,20 @@
 
 单测锚点：`KnowledgeQualityIssueServiceTest`、`QualityAutomationConfigServiceTest`、前端 `QualityAutomationTab.test.tsx`。
 
+### 3.5 出站请求与第三方凭据
+
+网页抓取和外部数据源的地址统一由 `UrlGuard`（kb-domain）校验，网段判断在 `InternalAddressRanges`；登记时校验一次，建立连接时再校验一次。新增出站客户端必须接入它。
+
+对象存储密钥与站点凭据经 `CredentialCipher`（kb-app `security` 包）加解密，不要直接读写实体上的密文字段。
+
+单测锚点：`UrlGuardTest`、`S3CompatibleConnectorTest`、`CredentialCipherTest`、`CredentialEncryptionBackfillTest`。
+
 ## 4. 测试落点约定
 
 | 层级 | 放哪 | 命名 |
 | --- | --- | --- |
 | 纯领域逻辑 | `kb-domain/src/test` | `*Test` |
+| 真实引擎适配器 | `kb-infrastructure/src/test` | `*IT`，默认跳过，由 CI 的 `search-engines` 任务执行 |
 | 业务服务 | `kb-app/src/test` | `*Test`，权限类可叫 `*AccessTest` |
 | HTTP 契约 | `kb-api/src/test` | `*ContractTest`、`*IntegrationTest` |
 | 前端组件 | `kb-rag-web/src/**/*.test.tsx` | Vitest + Testing Library |
@@ -82,9 +95,10 @@
 ## 6. 改代码时的检查清单
 
 1. API / 字段变更 → 更新 `kb-rag-deploy/docs/openapi/kb-server.yaml` 与相关 `M*-CONTRACTS.md`。
-2. 新环境变量 → `.env.example` + 部署 README。
-3. 行为变更 → 同 PR 内补或改单测；员工/开放 API 优先契约测。
-4. 跨模块重命名 → 用 GitNexus `impact` / `rename`，避免盲目全局替换。
+2. 新环境变量 → `.env.example` + 部署 README；默认值要与 `application.yml` 一致，`validate_config.py` 会校验。
+3. 改 `VectorStore` / `FulltextStore` 的实现 → 跑真实引擎用例，命令见 [`kb-rag-server/README.md`](../kb-rag-server/README.md#构建与运行)。
+4. 行为变更 → 同 PR 内补或改单测；员工/开放 API 优先契约测。
+5. 跨模块重命名 → 用 GitNexus `impact` / `rename`，避免盲目全局替换。
 
 ## 7. 相关文档
 

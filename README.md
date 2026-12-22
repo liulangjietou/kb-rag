@@ -244,11 +244,12 @@ MCP 客户端配置见 [MCP 接入指南](docs/MCP接入指南.md)，记忆抽�
 
 ## 测试与质量门禁
 
-[GitHub Actions](.github/workflows/ci.yml) 在 main 提交与 PR 上运行五组检查；下表命令在对应子目录执行。
+[GitHub Actions](.github/workflows/ci.yml) 在 main 提交与 PR 上运行六组检查；下表命令在对应子目录执行。
 
 | 子项目 | 检查 |
 | --- | --- |
 | `kb-rag-server` | `mvn -B -ntp verify -DexcludedGroups=browser` |
+| 检索引擎适配器 | 真实 Qdrant 与 Elasticsearch 上的 `*IT` 用例，见 [主服务 README](kb-rag-server/README.md#构建与运行) |
 | `kb-rag-parser` | `pytest -q` |
 | `kb-rag-parse-java` | `mvn -B -ntp verify` |
 | `kb-rag-web` | `npm test`、`npm run lint`、`npm run build`、安装 Chromium 后 `npm run test:e2e` |

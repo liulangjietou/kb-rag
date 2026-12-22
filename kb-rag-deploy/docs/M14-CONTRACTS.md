@@ -30,7 +30,7 @@
 | t_kb_ext_source | `id` BIGINT PK AUTO、`source_id` VARCHAR(64) UK（`exts_` 前缀）、`kb_id` VARCHAR(64) NOT NULL、`source_type` VARCHAR(16) NOT NULL（本期仅 `s3`）、`name` VARCHAR(128) NOT NULL、`endpoint` VARCHAR(512) NOT NULL、`region` VARCHAR(64) NULL、`bucket` VARCHAR(128) NOT NULL、`prefix` VARCHAR(512) NULL、`access_key` VARCHAR(256) NOT NULL、`secret_key` VARCHAR(512) NOT NULL、`sync_enabled` TINYINT NOT NULL DEFAULT 1、`last_sync_at` DATETIME NULL、`last_sync_status` VARCHAR(16) NULL（SUCCESS/PARTIAL/FAILED）、`last_error` VARCHAR(512) NULL、通用列；KEY `idx_kb(kb_id)`，UK `uk_kb_name(kb_id, name)` |
 | t_kb_ext_source_item | `id` BIGINT PK AUTO、`source_id` VARCHAR(64) NOT NULL、`object_key` VARCHAR(1024) NOT NULL、`object_key_hash` CHAR(64) NOT NULL（sha256，等值定位）、`etag` VARCHAR(128) NULL、`doc_id` VARCHAR(64) NULL、`last_status` VARCHAR(16) NULL（SUCCESS/UNCHANGED/SKIPPED/FAILED）、`last_error` VARCHAR(512) NULL、`last_sync_at` DATETIME NULL、通用列；UK `uk_source_object(source_id, object_key_hash)`，KEY `idx_source(source_id)` |
 
-- **凭证存储取舍**：`secret_key` 明文落库、读 API 恒返回 `******`、更新时传空 = 保留旧值。前提与 D17 一致：管理台单管理员 + 网络隔离；引入 KMS/信封加密属权限体系批次。CHANGELOG 醒目声明。
+- **凭证存储取舍**：`secret_key` 默认明文落库（2026-12-22 起可加密，见下）、读 API 恒返回 `******`、更新时传空 = 保留旧值。前提与 D17 一致：管理台单管理员 + 网络隔离；引入 KMS/信封加密属权限体系批次。CHANGELOG 醒目声明。
 - JSON 配置列扩展（无 DDL）：`t_kb_knowledge_base.index_config` 增 `metadata_rules`、`split_separator`、`split_separator_is_regex`、`split_heading_level`、`multimodal_enabled`；`retrieval_config` 增 `rerank_mode`、`rerank_w_semantic`。
 
 ## 2. F1 外部数据源连接器（S3/OSS）

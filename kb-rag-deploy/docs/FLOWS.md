@@ -39,12 +39,30 @@ sequenceDiagram
     P->>V: 扫描页/内嵌图 → 文本代理 (零 Key 跳过)
     P->>P: 占位符插回原位 → SplitterRouter 切分<br/>(按页切分改由 PageSplitter 按页区间下刀, 吃同一份清洗后正文)<br/>(父子开启时两级切分且仅限定长策略, 子片偏移随切分产出 V10)
     P->>P: ChunkEmbedder 嵌入 (零 Key 全部 SKIPPED)
-    P->>DB: chunk 写事实源
+    P->>DB: chunk 写事实源（重新索引时旧分片保留到新分片写完）
     P->>DB: t_kb_chunk_index_sync 先写 PENDING
     P->>E: 双写引擎 (别名寻址)
     P->>DB: 同步行置 SYNCED / 失败留 FAILED 待补偿
     P->>DB: 版本置 READY → DocumentVersionActivator 激活<br/>document.process_status=INDEXED
 ```
+
+重新索引在新分片写入成功后才移除旧分片；中途失败时撤回新分片，旧内容继续提供检索。
+
+任务只在内存中排队。进程重启后，`IndexRecoveryService` 按下图找回中断的文档：
+
+```mermaid
+flowchart TD
+    A[每 60s 扫描处理中的文档] --> B{超过 10 分钟没有进展?}
+    B -- 否 --> Z[跳过]
+    B -- 是 --> C{在本进程的登记表中?}
+    C -- 是 --> Z
+    C -- 否 --> D[t_kb_task.interrupted_count + 1]
+    D --> E{已连续中断 3 次?}
+    E -- 是 --> F[标记失败, 等待人工处理]
+    E -- 否 --> G[重新提交]
+```
+
+等待人工确认和回收站中的文档不参与续跑。判断依据是本进程的内存，只适用于单实例。
 
 ### 1.1 文档处理状态机（`process_status`，与 `config_stale` 正交）
 
@@ -371,7 +389,8 @@ flowchart LR
     subgraph R[恢复 固定顺序, fast-fail]
         R1[1. MySQL 导入] --> R2[2. ES 先删 kb_* 再 _restore]
         R2 --> R3[3. MinIO mc mirror --remove]
-        R3 --> R4[4. 必要时从事实源重建索引]
+        R3 --> R4[4. Qdrant 逐集合恢复 + 重建别名<br/>未启用时跳过]
+        R4 --> R5[5. 必要时从事实源重建索引]
     end
     B -.产物.-> R
 ```
