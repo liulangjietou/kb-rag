@@ -108,4 +108,58 @@ describe('员工会话的异步响应顺序', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.hasEarlier).toBe(false);
   });
+
+  it.each([
+    ['仍在运行', run],
+    ['已经完成', { ...run, status: 'SUCCEEDED' as const, stage: 'FINISHED' as const, revision: 5, answer: '完整回答' }],
+  ])('受理结果未知后确认发送，沿用同一请求标识并接上%s的运行', async (_name, accepted) => {
+    vi.mocked(employeeWorkspace.conversation).mockResolvedValue({ ...conversation, last_turn: 0, active_run_id: null });
+    vi.mocked(employeeWorkspace.history).mockResolvedValue([]);
+    vi.mocked(employeeWorkspace.submit)
+      .mockRejectedValueOnce(new EmployeeApiError('RESPONSE_UNREADABLE', '处理结果尚未确认', true))
+      .mockResolvedValueOnce(accepted);
+    const changed = vi.fn();
+    const { result } = renderHook(() => useEmployeeConversation('app', 'conv', changed));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => { await result.current.submit(run.question); });
+    expect(result.current.pending?.query).toBe(run.question);
+    // 结果未确认前不接受新的提问，否则同一问题会产生两次运行。
+    await act(async () => { expect(await result.current.submit('另一个问题')).toBe(false); });
+    await act(async () => { await result.current.submit(run.question, true); });
+
+    const calls = vi.mocked(employeeWorkspace.submit).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[1][2]).toBe(calls[0][2]);
+    expect(result.current.pending).toBeUndefined();
+    expect(result.current.runs).toEqual([accepted]);
+  });
+
+  it('在历史页重新生成后回到最近页并订阅新的运行，只提交一次', async () => {
+    const finished = Array.from({ length: 20 }, (_, i): EmployeeRun => ({ ...run, run_id: `run_${i + 21}`,
+      turn_no: i + 21, status: 'SUCCEEDED', stage: 'FINISHED' }));
+    const older = finished.map((item): EmployeeRun => ({ ...item, run_id: `run_${item.turn_no - 20}`, turn_no: item.turn_no - 20 }));
+    const regenerated: EmployeeRun = { ...run, run_id: 'run_41', turn_no: 41 };
+    let submitted = false;
+    vi.mocked(employeeWorkspace.conversation).mockImplementation(async () => ({ ...conversation,
+      last_turn: submitted ? 41 : 40, active_run_id: submitted ? 'run_41' : null }));
+    vi.mocked(employeeWorkspace.history).mockImplementation(async (_app, _id, before = 2147483647) =>
+      before === 2147483647 ? (submitted ? [...finished.slice(1), regenerated] : finished) : older);
+    vi.mocked(employeeWorkspace.submit).mockImplementation(async () => { submitted = true; return regenerated; });
+    const changed = vi.fn();
+    const { result } = renderHook(() => useEmployeeConversation('app', 'conv', changed));
+    await waitFor(() => expect(result.current.runs).toHaveLength(20));
+    act(() => result.current.earlier());
+    await waitFor(() => expect(result.current.runs[0].turn_no).toBe(1));
+
+    await act(async () => { await result.current.submit(older[3].question); });
+
+    await waitFor(() => expect(vi.mocked(subscribeEmployeeRun).mock.calls.at(-1)?.[2]).toBe('run_41'));
+    expect(result.current.isNewest).toBe(true);
+    expect(result.current.runs.at(-1)?.run_id).toBe('run_41');
+    expect(employeeWorkspace.submit).toHaveBeenCalledTimes(1);
+    const snapshot = vi.mocked(subscribeEmployeeRun).mock.calls.at(-1)![3];
+    act(() => snapshot({ ...regenerated, status: 'SUCCEEDED', stage: 'FINISHED', revision: 9, answer: '新的回答' }));
+    expect(result.current.runs.at(-1)?.answer).toBe('新的回答');
+  });
 });

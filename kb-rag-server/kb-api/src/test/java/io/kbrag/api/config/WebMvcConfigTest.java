@@ -32,4 +32,13 @@ class WebMvcConfigTest {
         assertTrue(publicPaths.contains("/api/v1/registrations"));
         assertTrue(publicPaths.stream().noneMatch(path -> path.contains("registration-reviews")));
     }
+
+    @Test
+    void shouldAllowEveryMethodTheConsoleActuallyUses() throws Exception {
+        Field methods = WebMvcConfig.class.getDeclaredField("ALLOWED_METHODS");
+        methods.setAccessible(true);
+
+        // 员工会话重命名使用 PATCH，跨域部署下缺少它时预检请求会被拒绝。
+        assertTrue(List.of((String[]) methods.get(null)).contains("PATCH"));
+    }
 }

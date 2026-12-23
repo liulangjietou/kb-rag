@@ -165,6 +165,7 @@ kb-rag-parser 另分 CPU 档（最低 8GB 内存，100 页解析 SLA < 30min）�
 | `INDEX_RECOVERY_ENABLED` | `true` | 运行多个 server 实例时必须改为 `false`，否则会重复处理其他实例正在索引的文档 |
 | `INDEX_RECOVERY_TIMEOUT_MINUTES` | `10` | 单个文档的某一步处理经常超过 10 分钟时调大 |
 | `INDEX_MAX_INTERRUPTIONS` | `3` | 连续中断多少次后不再自动续跑 |
+| `GATE_RECOVERY_ENABLED` | `true` | 运行多个 server 实例时必须改为 `false`，否则会中断其他实例正在执行的发布门禁 |
 
 ### 邮箱注册与管理员审核（M26）
 

@@ -69,10 +69,11 @@ public class VersionArtifactReuser {
      * @param target              version receiving the copies
      * @param sourceVersionId     version the rows are copied from
      * @param embeddingConfigured {@code true} when the vector route is available
+     * @param generation          登记本次写入分片的清单
      * @return copied chunks that have to reach the engines, parents excluded
      */
     public List<Chunk> copyChunks(Document document, DocumentVersion target, String sourceVersionId,
-                                  boolean embeddingConfigured) {
+                                  boolean embeddingConfigured, ChunkGeneration generation) {
         List<Chunk> source = chunkMapper.selectList(new LambdaQueryWrapper<Chunk>()
                 .eq(Chunk::getDocumentVersionId, sourceVersionId)
                 .orderByAsc(Chunk::getSeq)
@@ -90,6 +91,7 @@ public class VersionArtifactReuser {
         for (Chunk original : source) {
             boolean parent = parentIds.contains(original.getChunkId());
             Chunk copy = copyOf(document, target, original, newIdByOldId, embeddingConfigured && !parent);
+            generation.record(copy);
             chunkMapper.insert(copy);
             if (!parent) {
                 indexable.add(copy);
@@ -125,6 +127,11 @@ public class VersionArtifactReuser {
         copy.setContent(original.getContent());
         copy.setChunkTextHash(original.getChunkTextHash());
         copy.setParentId(original.getParentId() == null ? null : newIdByOldId.get(original.getParentId()));
+        if (copy.getParentId() != null) {
+            // 父子正文都原样复制，子片在父片里的位置仍然有效；丢掉它，被禁用的子片就没法从父段里裁掉。
+            copy.setParentStartOffset(original.getParentStartOffset());
+            copy.setParentEndOffset(original.getParentEndOffset());
+        }
         copy.setSeq(original.getSeq());
         copy.setChunkType(original.getChunkType());
         copy.setEnabled(original.getEnabled() == null ? ENABLED : original.getEnabled());

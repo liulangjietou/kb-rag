@@ -6,7 +6,17 @@ server {
     # 与服务端 UPLOAD_MAX_REQUEST_SIZE 的默认值一致，否则大文件会先被 nginx 以 413 拒绝。
     client_max_body_size 110m;
 
+    # 基础镜像默认不压缩，入口脚本会以原始大小下发。只压缩静态文本资源，
+    # 不包含 text/event-stream：压缩会缓冲问答流，让回答攒到最后才出现。
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_min_length 1024;
+    gzip_types text/css application/javascript text/javascript application/json image/svg+xml;
+
     location /api/ {
+        # 接口响应可能同时含用户输入和敏感字段，压缩后的长度会泄露信息，因此不压缩。
+        gzip off;
         proxy_pass ${KB_SERVER_ORIGIN};
         proxy_http_version 1.1;
         proxy_set_header Host $host;

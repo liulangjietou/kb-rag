@@ -1469,6 +1469,9 @@ public class KbProperties {
 
         /** Delay between two polls of the dual run's completion state. */
         private long pollIntervalMs = 2000L;
+
+        /** {@code false} 时不再自动收尾被进程退出打断的门禁。 */
+        private boolean recoveryEnabled = true;
     }
 
     /**

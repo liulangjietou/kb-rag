@@ -1,0 +1,5 @@
+# 题集校验器（verify_eval_suites.py）与工具单测的依赖，版本与 kb-rag-parser 保持一致，
+# 保证校验时抽取的文本与解析服务一致。导入与回放工具本身只用标准库。
+python-docx==1.2.0
+PyMuPDF==1.28.0
+openpyxl==3.1.5

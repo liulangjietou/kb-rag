@@ -27,6 +27,7 @@ import { listTenants } from '../../api/tenant';
 import type { KnowledgeBase, PermissionCatalogueItem, RoleAppOption, RoleSummary, TenantSummary } from '../../api/types';
 import { useAuth } from '../../auth/AuthContext';
 import { PERMISSIONS } from '../../auth/permissions';
+import LoadFailure from '../../components/LoadFailure';
 import PageHeader from '../../components/PageHeader';
 
 interface RoleFormValues {
@@ -61,6 +62,7 @@ export default function RoleManagePage() {
   const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<RoleSummary | null>(null);
@@ -91,6 +93,10 @@ export default function RoleManagePage() {
     setLoading(true);
     try {
       setRoles(await listRoles());
+      setLoadFailed(false);
+    } catch {
+      // 失败原因由请求层提示；这里只记录状态，已有数据继续保留。
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -303,7 +309,11 @@ export default function RoleManagePage() {
       }
       />
       <Card className="management-panel">
+      {loadFailed && (
+        <LoadFailure subject="角色列表" stale={roles.length > 0} loading={loading} onRetry={load} />
+      )}
       <Table<RoleSummary>
+        locale={{ emptyText: loadFailed ? '加载失败，请重试' : undefined }}
         className="management-table"
         rowKey="role_id"
         loading={loading}

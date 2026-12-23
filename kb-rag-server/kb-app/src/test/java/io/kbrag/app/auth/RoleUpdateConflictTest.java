@@ -42,7 +42,7 @@ class RoleUpdateConflictTest {
         RoleService service = new RoleService(roleMapper, mock(PermissionMapper.class), permissionMapper,
                 kbScopeMapper, mock(UserRoleMapper.class), mock(DocAclMapper.class),
                 mock(KnowledgeBaseMapper.class), mock(BizIdGenerator.class),
-                mock(PrincipalResolver.class), appScopes);
+                mock(PrincipalResolver.class), appScopes, mock(RoleGrantGuard.class));
 
         assertThrows(BizException.class, () -> service.update("role_employee", "员工", "",
                 true, List.of(), List.of(), false, List.of()));

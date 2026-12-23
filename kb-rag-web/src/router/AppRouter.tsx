@@ -1,9 +1,11 @@
 // Author: owlzhangfq@gmail.com
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
+import { Spin } from 'antd';
 import { useAuth } from '../auth/AuthContext';
 import { PERMISSIONS } from '../auth/permissions';
 import { RequireAuth, RequirePasswordChanged, RequirePermission } from '../auth/RouteGuards';
+import PageErrorBoundary from '../components/PageErrorBoundary';
 import { ModelStatusProvider } from '../context/ModelStatusContext';
 import MainLayout from '../layout/MainLayout';
 import { NO_ACCESS_PATH, landingPath } from '../layout/navigation';
@@ -12,23 +14,24 @@ import HomePage from '../pages/HomePage';
 import LoginPage from '../pages/LoginPage';
 import NoAccessPage from '../pages/NoAccessPage';
 import RegisterPage from '../pages/RegisterPage';
-import AppDetailPage from '../pages/apps/AppDetailPage';
-import AppListPage from '../pages/apps/AppListPage';
-import ChatDebugPage from '../pages/chat/ChatDebugPage';
-import EvalCenterPage from '../pages/eval/EvalCenterPage';
-import KbDetailPage from '../pages/kb/KbDetailPage';
-import KbListPage from '../pages/kb/KbListPage';
-import McpDebugPage from '../pages/mcp/McpDebugPage';
-import MemoryLibraryDetailPage from '../pages/memory/MemoryLibraryDetailPage';
-import MemoryLibraryListPage from '../pages/memory/MemoryLibraryListPage';
-import SearchPage from '../pages/search/SearchPage';
-import OperationAuditPage from '../pages/settings/OperationAuditPage';
-import RegistrationReviewPage from '../pages/settings/RegistrationReviewPage';
-import RoleManagePage from '../pages/settings/RoleManagePage';
-import SettingsPage from '../pages/settings/SettingsPage';
-import TenantManagePage from '../pages/settings/TenantManagePage';
-import UserManagePage from '../pages/settings/UserManagePage';
 
+// 登录、注册和首页随入口加载；其余页面按需下载，首屏不必等待管理台的表格、图表等依赖。
+const AppDetailPage = lazy(() => import('../pages/apps/AppDetailPage'));
+const AppListPage = lazy(() => import('../pages/apps/AppListPage'));
+const ChatDebugPage = lazy(() => import('../pages/chat/ChatDebugPage'));
+const EvalCenterPage = lazy(() => import('../pages/eval/EvalCenterPage'));
+const KbDetailPage = lazy(() => import('../pages/kb/KbDetailPage'));
+const KbListPage = lazy(() => import('../pages/kb/KbListPage'));
+const McpDebugPage = lazy(() => import('../pages/mcp/McpDebugPage'));
+const MemoryLibraryDetailPage = lazy(() => import('../pages/memory/MemoryLibraryDetailPage'));
+const MemoryLibraryListPage = lazy(() => import('../pages/memory/MemoryLibraryListPage'));
+const SearchPage = lazy(() => import('../pages/search/SearchPage'));
+const OperationAuditPage = lazy(() => import('../pages/settings/OperationAuditPage'));
+const RegistrationReviewPage = lazy(() => import('../pages/settings/RegistrationReviewPage'));
+const RoleManagePage = lazy(() => import('../pages/settings/RoleManagePage'));
+const SettingsPage = lazy(() => import('../pages/settings/SettingsPage'));
+const TenantManagePage = lazy(() => import('../pages/settings/TenantManagePage'));
+const UserManagePage = lazy(() => import('../pages/settings/UserManagePage'));
 const EmployeeWorkspacePage = lazy(() => import('../pages/workspace/EmployeeWorkspacePage'));
 
 /** Wraps the authenticated app shell with the model-status fetch (needs a valid token). */
@@ -37,6 +40,18 @@ function AuthenticatedShell() {
     <ModelStatusProvider>
       <MainLayout />
     </ModelStatusProvider>
+  );
+}
+
+/** 页面区域：分包下载和渲染异常都限制在这里，导航栏始终可用。 */
+function PageOutlet() {
+  const { pathname } = useLocation();
+  return (
+    <PageErrorBoundary resetKey={pathname}>
+      <Suspense fallback={<div role="status" aria-label="正在打开页面" className="page-loading"><Spin /></div>}>
+        <Outlet />
+      </Suspense>
+    </PageErrorBoundary>
   );
 }
 
@@ -59,6 +74,7 @@ export default function AppRouter() {
           <Route path={NO_ACCESS_PATH} element={<NoAccessPage />} />
 
           <Route element={<AuthenticatedShell />}>
+           <Route element={<PageOutlet />}>
             <Route path="/home" element={<HomePage />} />
             <Route element={<RequirePermission anyOf={[PERMISSIONS.APP_USE]} />}>
               <Route path="/workspace" element={<Suspense fallback={<div role="status">正在打开知识问答…</div>}>
@@ -107,6 +123,7 @@ export default function AppRouter() {
             <Route element={<RequirePermission anyOf={[PERMISSIONS.SYSTEM_CONFIG]} />}>
               <Route path="/settings" element={<SettingsPage />} />
             </Route>
+           </Route>
           </Route>
 
           <Route path="/" element={<LandingRedirect />} />

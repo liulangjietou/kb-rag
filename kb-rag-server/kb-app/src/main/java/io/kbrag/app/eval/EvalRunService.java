@@ -51,10 +51,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.stream.Collectors;
 
 /**
  * Evaluation run submission, execution and comparison, requirement section 4.6.
@@ -569,8 +571,11 @@ public class EvalRunService {
             run.setStatus(RunStatus.SUCCESS);
             run.setMetrics(JsonUtil.toJson(metrics));
             if (run.getAnswerEvalConfig() != null) {
-                run.setAnswerMetrics(JsonUtil.toJson(finalAnswerMetricsCalculator.aggregate(
-                        outcomes.stream().map(this::toFinalAnswerOutcome).toList())));
+                Set<String> refusalCaseIds = effective.stream()
+                        .filter(c -> Boolean.TRUE.equals(c.getExpectedRefusal()))
+                        .map(EvalCase::getCaseId).collect(Collectors.toSet());
+                run.setAnswerMetrics(JsonUtil.toJson(finalAnswerMetricsCalculator.aggregate(outcomes.stream()
+                        .map(o -> toFinalAnswerOutcome(o, refusalCaseIds.contains(o.caseId()))).toList())));
             }
             run.setCaseTotal(allCases.size());
             run.setCaseEffective(effective.size());
@@ -666,7 +671,7 @@ public class EvalRunService {
         return result;
     }
 
-    private FinalAnswerCaseOutcome toFinalAnswerOutcome(CaseOutcome outcome) {
+    private FinalAnswerCaseOutcome toFinalAnswerOutcome(CaseOutcome outcome, boolean expectedRefusal) {
         AnswerCaseOutcome answer = outcome.answerOutcome();
         FinalAnswerJudgment judgment = answer == null || answer.judgeOutcome() == null
                 ? null : answer.judgeOutcome().judgment();
@@ -679,7 +684,7 @@ public class EvalRunService {
                 judgment == null ? null : judgment.citationCompleteness(),
                 judgment == null ? null : judgment.refusalCorrect(),
                 answer == null ? null : answer.generationLatencyMs(), answer != null,
-                CollectionUtils.isNotEmpty(outcome.degraded()));
+                CollectionUtils.isNotEmpty(outcome.degraded()), expectedRefusal);
     }
 
     /**
@@ -689,7 +694,7 @@ public class EvalRunService {
      * @param outcomes  per case judgments actually produced
      * @param allCases  every non deprecated case, used only to know which ones were skipped stale
      * @param k         metrics {@code K}
-     * @return metrics document, group omitted entirely when it has no case
+     * @return metrics document, group omitted entirely when it has no case with evidence
      */
     private Map<String, Map<String, EvalMetricsAtK>> buildMetrics(List<CaseOutcome> outcomes,
                                                                    List<EvalCase> allCases, int k) {
@@ -708,10 +713,12 @@ public class EvalRunService {
 
     private void putGroup(Map<String, Map<String, EvalMetricsAtK>> metrics, String groupKey,
                           List<CaseOutcome> outcomes, int k) {
-        if (outcomes.isEmpty()) {
+        List<CaseJudgment> judgments = outcomes.stream().map(CaseOutcome::judgment)
+                .filter(CaseJudgment::hasEvidence).toList();
+        if (judgments.isEmpty()) {
+            // 全是拒答题的分组没有检索指标可言，报 0 分会被读成检索完全失败。
             return;
         }
-        List<CaseJudgment> judgments = outcomes.stream().map(CaseOutcome::judgment).toList();
         Map<String, EvalMetricsAtK> byK = new LinkedHashMap<>();
         byK.put(String.valueOf(k), evalMetricsCalculator.aggregate(judgments, k));
         metrics.put(groupKey, byK);

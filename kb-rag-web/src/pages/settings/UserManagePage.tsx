@@ -36,6 +36,7 @@ import type { PageResult, RoleSummary, TenantSummary, UserSummary } from '../../
 import { useAuth } from '../../auth/AuthContext';
 import { PERMISSIONS } from '../../auth/permissions';
 import AccessNavigation from './AccessNavigation';
+import LoadFailure from '../../components/LoadFailure';
 import PageHeader from '../../components/PageHeader';
 
 const EMPTY_PAGE: PageResult<UserSummary> = { items: [], page: 1, size: 10, total: 0 };
@@ -66,6 +67,7 @@ export default function UserManagePage() {
   const canTenantManage = can(PERMISSIONS.TENANT_MANAGE);
   const [page, setPage] = useState<PageResult<UserSummary>>(EMPTY_PAGE);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [params, setParams] = useState<ListUsersParams>({ page: 1, size: 10 });
   const [roles, setRoles] = useState<RoleSummary[]>([]);
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
@@ -84,6 +86,10 @@ export default function UserManagePage() {
     setLoading(true);
     try {
       setPage(await listUsers(params));
+      setLoadFailed(false);
+    } catch {
+      // 失败原因由请求层提示；这里只记录状态，已有数据继续保留。
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -372,7 +378,11 @@ export default function UserManagePage() {
         />
       </Space>
 
+      {loadFailed && (
+        <LoadFailure subject="账号列表" stale={page.items.length > 0} loading={loading} onRetry={load} />
+      )}
       <Table<UserSummary>
+        locale={{ emptyText: loadFailed ? '加载失败，请重试' : undefined }}
         className="management-table"
         rowKey="user_id"
         loading={loading}

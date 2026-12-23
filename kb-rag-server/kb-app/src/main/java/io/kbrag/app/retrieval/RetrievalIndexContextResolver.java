@@ -9,7 +9,6 @@ import io.kbrag.domain.port.FulltextStore;
 import io.kbrag.domain.port.VectorStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -30,7 +29,8 @@ import java.util.Map;
  *       to observe the corpus as it is now;</li>
  *   <li>a version <b>released before snapshots existed</b> carries nothing frozen and lands in the second
  *       branch. That is a historical data shape and not a fault, so it carries no degradation marker - reporting
- *       one would make every legacy call look broken.</li>
+ *       one would make every legacy call look broken. 发布时知识库没有任何可见文档则不同：可见集合存在但为空，
+ *       这次发布就是检索不到内容，不会改读实时库。</li>
  * </ul>
  *
  * <p><b>The existence check is the one guard.</b> A frozen name whose index was deleted out of band - a restore
@@ -79,7 +79,8 @@ public class RetrievalIndexContextResolver {
             return new IndexContext(override.fulltextIndex(), override.vectorIndex(),
                     documentAclService.trimRestricted(kbId, frozenVersionIds), false, true);
         }
-        if (override == null || CollectionUtils.isEmpty(frozenVersionIds)) {
+        // 只有缺失才算没有快照；空集合是一次有效的冻结结果，照样按空处理，否则会检索到发布之后新增的内容。
+        if (override == null || frozenVersionIds == null) {
             return liveContext(kbId, false);
         }
         if (!snapshotPresent(override)) {

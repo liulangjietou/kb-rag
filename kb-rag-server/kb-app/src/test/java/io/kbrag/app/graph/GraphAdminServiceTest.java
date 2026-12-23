@@ -1,5 +1,6 @@
 package io.kbrag.app.graph;
 
+import io.kbrag.app.document.DocumentAclService;
 import io.kbrag.app.kb.KnowledgeBaseService;
 import io.kbrag.common.api.ErrorCode;
 import io.kbrag.common.exception.BizException;
@@ -60,6 +61,7 @@ class GraphAdminServiceTest {
     private DocumentMapper documentMapper;
     private DocumentVersionMapper documentVersionMapper;
     private KbTaskMapper kbTaskMapper;
+    private DocumentAclService documentAclService;
     private GraphAdminService service;
 
     @BeforeEach
@@ -71,6 +73,8 @@ class GraphAdminServiceTest {
         documentMapper = mock(DocumentMapper.class);
         documentVersionMapper = mock(DocumentVersionMapper.class);
         kbTaskMapper = mock(KbTaskMapper.class);
+        documentAclService = mock(DocumentAclService.class);
+        when(documentAclService.trimRestricted(any(), any())).thenAnswer(call -> call.getArgument(1));
 
         KnowledgeBase knowledgeBase = new KnowledgeBase();
         knowledgeBase.setKbId(KB_ID);
@@ -79,7 +83,7 @@ class GraphAdminServiceTest {
         when(knowledgeBaseService.graphEnabled(KB_ID)).thenReturn(true);
 
         service = new GraphAdminService(knowledgeBaseService, graphExtractionService, graphStore,
-                chunkMapper, documentMapper, documentVersionMapper, kbTaskMapper);
+                chunkMapper, documentMapper, documentVersionMapper, kbTaskMapper, documentAclService);
     }
 
     @Test
@@ -204,6 +208,21 @@ class GraphAdminServiceTest {
         List<GraphEntityChunkView> views = service.chunksOf(KB_ID, ENTITY, LIMIT);
 
         assertEquals(List.of("ck_live"), views.stream().map(GraphEntityChunkView::chunkId).toList());
+    }
+
+    @Test
+    void shouldHidePassagesOfARestrictedDocumentTheCallerCannotRead() {
+        Chunk restricted = chunk("ck_restricted", 1);
+        restricted.setDocumentVersionId("dv_restricted");
+        when(graphStore.chunksOf(KB_ID, ENTITY, LIMIT)).thenReturn(List.of(
+                new GraphEntityChunkRef("ck_open", VERSION_ID),
+                new GraphEntityChunkRef("ck_restricted", "dv_restricted")));
+        when(chunkMapper.selectList(any())).thenReturn(List.of(chunk("ck_open", 1), restricted));
+        when(documentAclService.trimRestricted(eq(KB_ID), any())).thenReturn(List.of(VERSION_ID));
+
+        List<GraphEntityChunkView> views = service.chunksOf(KB_ID, ENTITY, LIMIT);
+
+        assertEquals(List.of("ck_open"), views.stream().map(GraphEntityChunkView::chunkId).toList());
     }
 
     @Test

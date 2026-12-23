@@ -107,7 +107,7 @@ class RoleAppScopeTransactionTest {
         context.registerBean(RoleService.class, () -> new RoleService(session.getMapper(RoleMapper.class),
                 mock(PermissionMapper.class), session.getMapper(RolePermissionMapper.class),
                 session.getMapper(RoleKbScopeMapper.class), mock(UserRoleMapper.class), mock(DocAclMapper.class),
-                mock(KnowledgeBaseMapper.class), ids, principals, scopes));
+                mock(KnowledgeBaseMapper.class), ids, principals, scopes, mock(RoleGrantGuard.class)));
         context.refresh();
         roles = context.getBean(RoleService.class);
         bind("tenant_a", Set.of("tenant:manage", "role:manage"));

@@ -30,7 +30,17 @@ const ANSWER_ROWS = [
   ['citation_correctness', '引用正确性'],
   ['citation_completeness', '引用完整性'],
   ['refusal_accuracy', '答/拒决策准确率'],
+  ['correct_refusal_rate', '正确拒答率（应拒答的题）'],
+  ['false_refusal_rate', '误拒率（可回答的题）'],
 ] as const;
+
+type AnswerRowKey = (typeof ANSWER_ROWS)[number][0];
+const RATE_ROWS: ReadonlySet<AnswerRowKey> = new Set(['refusal_accuracy', 'correct_refusal_rate', 'false_refusal_rate'] as const);
+
+function formatAnswerValue(key: AnswerRowKey, value: number | null | undefined): string {
+  if (value === undefined || value === null) return '-';
+  return RATE_ROWS.has(key) ? `${(value * 100).toFixed(1)}%` : value.toFixed(2);
+}
 
 function formatMetricValue(set: KMetricSet | undefined, key: MetricNumberKey): string {
   const value = set?.[key];
@@ -229,23 +239,13 @@ function ScopedGateCompareDrawer({ version, onClose }: GateCompareDrawerProps) {
                         { title: '指标', dataIndex: 'label', width: 180 },
                         {
                           title: '本次候选',
-                          render: (_: unknown, row: { key: (typeof ANSWER_ROWS)[number][0] }) => {
-                            const value = version.gate_report?.answer_comparison?.candidate[row.key];
-                            if (value === undefined || value === null) return '-';
-                            return row.key === 'refusal_accuracy'
-                              ? `${(value * 100).toFixed(1)}%`
-                              : value.toFixed(2);
-                          },
+                          render: (_: unknown, row: { key: AnswerRowKey }) =>
+                            formatAnswerValue(row.key, version.gate_report?.answer_comparison?.candidate[row.key]),
                         },
                         {
                           title: '对照（门禁执行时正式版）',
-                          render: (_: unknown, row: { key: (typeof ANSWER_ROWS)[number][0] }) => {
-                            const value = version.gate_report?.answer_comparison?.baseline?.[row.key];
-                            if (value === undefined || value === null) return '-';
-                            return row.key === 'refusal_accuracy'
-                              ? `${(value * 100).toFixed(1)}%`
-                              : value.toFixed(2);
-                          },
+                          render: (_: unknown, row: { key: AnswerRowKey }) =>
+                            formatAnswerValue(row.key, version.gate_report?.answer_comparison?.baseline?.[row.key]),
                         },
                       ]}
                     />
@@ -253,7 +253,7 @@ function ScopedGateCompareDrawer({ version, onClose }: GateCompareDrawerProps) {
                 )}
 
                 <Typography.Text type="secondary">
-                  比较仅在双方有效 case 交集上重新计算；容差 ε = max(0.02, 1/N)，候选指标低于对照 − ε 才判定拦截。
+                  比较仅在双方有效 case 交集上重新计算，没有标准证据的拒答题不计入检索指标；容差 ε = max(0.02, 1/N)，候选指标低于对照 − ε 才判定拦截。
                 </Typography.Text>
               </>
             )}

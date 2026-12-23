@@ -1,11 +1,14 @@
 import axios, { type AxiosError, type AxiosRequestConfig } from 'axios';
 import { message } from 'antd';
-import { SESSION_HEADER, clearToken, getToken } from './authStorage';
+import { SESSION_HEADER, expireSession, getToken } from './authStorage';
 import type { ApiResult } from './types';
 
 // The login endpoint must never trigger the 401 redirect loop (a wrong password
 // legitimately returns 401 and should just surface as a form error).
 const LOGIN_PATH = '/auth/login';
+
+// 一个页面常同时发出多个请求，会话过期时它们会一起返回 401；用同一个 key 只保留一条提示。
+const SESSION_EXPIRED_MESSAGE = { key: 'session-expired', content: '登录已过期，请重新登录' };
 
 // Probes the login page fires on its own initiative, before anybody asked for anything. A red toast
 // here would blame the visitor for a capability check they never requested; the caller degrades
@@ -41,12 +44,15 @@ client.interceptors.response.use(
     const requestId = error.response?.data?.request_id;
     const isLoginRequest = error.config?.url?.includes(LOGIN_PATH) ?? false;
 
-    if (status === 401 && !isLoginRequest) {
-      // Session expired or token invalid: drop local auth state and bounce to login.
-      clearToken();
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login';
+    const sentToken = error.config?.headers.get(SESSION_HEADER);
+
+    if (status === 401 && !isLoginRequest && sentToken) {
+      // 用旧凭证发出的请求可能在重新登录之后才返回，不能让它清掉新会话。
+      if (sentToken === getToken()) {
+        expireSession();
+        message.error(SESSION_EXPIRED_MESSAGE);
       }
+      return Promise.reject(error);
     }
 
     const backendMessage = error.response?.data?.message || error.message || '网络请求失败';

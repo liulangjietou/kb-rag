@@ -3,6 +3,7 @@ package io.kbrag.app.eval;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.kbrag.app.index.ActiveVersionResolver;
+import io.kbrag.app.document.DocumentAclService;
 import io.kbrag.app.kb.KnowledgeBaseService;
 import io.kbrag.common.api.ErrorCode;
 import io.kbrag.common.exception.BizException;
@@ -47,6 +48,7 @@ public class EvalSyntheticCaseService {
     private final ActiveVersionResolver activeVersionResolver;
     private final ChunkMapper chunkMapper;
     private final ChatProvider chatProvider;
+    private final DocumentAclService documentAclService;
 
     /** 抽样知识库激活文本分片，生成候选评测用例草稿。 */
     public List<SyntheticCaseDraft> generateDrafts(String kbId, int requestedCount) {
@@ -56,7 +58,9 @@ public class EvalSyntheticCaseService {
                     "未配置对话模型，无法自动生成评测用例草稿");
         }
         int limit = Math.max(MIN_CASES, Math.min(MAX_CASES, requestedCount));
-        List<String> activeVersions = activeVersionResolver.activeVersionIds(kbId);
+        // 草稿会带出原文片段，受限文档按当前调用方的授权裁剪，规则与检索一致。
+        List<String> activeVersions = documentAclService.trimRestricted(
+                kbId, activeVersionResolver.activeVersionIds(kbId));
         if (CollectionUtils.isEmpty(activeVersions)) {
             return List.of();
         }

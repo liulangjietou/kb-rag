@@ -176,7 +176,7 @@ public class RetrievalNodeAssembler {
             return new ParentTextRedactor.Redaction(answerChunk.getContent(), 0);
         }
         return parentTextRedactor.redact(answerChunk.getContent(), disabledChildren.stream()
-                .map(DisabledChildVisibility.DisabledChild::toSpan).toList());
+                .map(child -> child.spanIn(answerChunk.getContent())).toList());
     }
 
     /**

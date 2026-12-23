@@ -1,5 +1,6 @@
 package io.kbrag.api.controller;
 
+import io.kbrag.api.annotation.AuditedOperation;
 import io.kbrag.api.annotation.RequiresPermission;
 import io.kbrag.api.dto.ExtSourceItemResponse;
 import io.kbrag.api.dto.ExtSourceResponse;
@@ -55,6 +56,8 @@ public class ExtSourceController {
      */
     @PostMapping("/api/v1/kb/{kbId}/ext-sources")
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "SOURCE", action = "CREATE", targetType = "EXT_SOURCE",
+            targetId = "#result.data.sourceId")
     public Result<ExtSourceResponse> register(@PathVariable String kbId,
                                               @Valid @RequestBody RegisterExtSourceRequest request) {
         kbResourceGuard.requireKb(kbId);
@@ -101,6 +104,7 @@ public class ExtSourceController {
      */
     @PostMapping("/api/v1/ext-sources/{sourceId}/sync")
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "SOURCE", action = "SYNC", targetType = "EXT_SOURCE", targetId = "#sourceId")
     public Result<ExtSourceSyncAcceptedResponse> sync(@PathVariable String sourceId) {
         kbResourceGuard.requireExtSourceAccess(sourceId);
         extSourceService.ensureExists(sourceId);
@@ -111,6 +115,7 @@ public class ExtSourceController {
     /** 只提交失败对象重试；使用与完整同步相同的写权限和知识库范围校验。 */
     @PostMapping("/api/v1/ext-sources/{sourceId}/retry-failed")
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "SOURCE", action = "RETRY_FAILED", targetType = "EXT_SOURCE", targetId = "#sourceId")
     public Result<ExtSourceSyncAcceptedResponse> retryFailed(@PathVariable String sourceId) {
         kbResourceGuard.requireExtSourceAccess(sourceId);
         extSourceService.ensureExists(sourceId);
@@ -148,6 +153,7 @@ public class ExtSourceController {
      */
     @PutMapping("/api/v1/ext-sources/{sourceId}")
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "SOURCE", action = "UPDATE", targetType = "EXT_SOURCE", targetId = "#sourceId")
     public Result<ExtSourceResponse> update(@PathVariable String sourceId,
                                             @Valid @RequestBody UpdateExtSourceRequest request) {
         kbResourceGuard.requireExtSourceAccess(sourceId);
@@ -184,6 +190,7 @@ public class ExtSourceController {
      */
     @DeleteMapping("/api/v1/ext-sources/{sourceId}")
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "SOURCE", action = "DELETE", targetType = "EXT_SOURCE", targetId = "#sourceId")
     public Result<Void> remove(@PathVariable String sourceId) {
         kbResourceGuard.requireExtSourceAccess(sourceId);
         extSourceService.remove(sourceId);

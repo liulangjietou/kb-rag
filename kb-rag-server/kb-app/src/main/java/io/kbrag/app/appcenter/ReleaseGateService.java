@@ -1,6 +1,7 @@
 package io.kbrag.app.appcenter;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import io.kbrag.app.config.AsyncConfig;
 import io.kbrag.app.eval.EvalRunService;
 import io.kbrag.common.api.ErrorCode;
@@ -26,6 +27,7 @@ import io.kbrag.domain.model.GateReport;
 import io.kbrag.domain.model.FinalAnswerCaseOutcome;
 import io.kbrag.domain.model.FinalAnswerGateComparison;
 import io.kbrag.domain.model.FinalAnswerGateDecision;
+import io.kbrag.domain.model.EvalCaseInput;
 import io.kbrag.domain.model.EvalRetrievalConfig;
 import io.kbrag.domain.model.KbRetrievalConfig;
 import io.kbrag.domain.port.EmbeddingProvider;
@@ -37,13 +39,18 @@ import io.kbrag.domain.service.ReleaseGateJudge;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.stream.Collectors;
 
 /**
  * Runs the release gate and drives the release itself, requirement section 4.7 "evaluation gate".
@@ -75,6 +82,9 @@ public class ReleaseGateService {
     private static final String BASELINE_LABEL = "当前正式版配置";
     private static final int HIT = 1;
 
+    /** 门禁自身超时后还要读结果、写结论，留出这段时间再判定为中断。 */
+    private static final Duration RECOVERY_GRACE = Duration.ofMinutes(5);
+
     private final AppVersionService appVersionService;
     private final AppReleaseSnapshotService releaseSnapshotService;
     private final EvalRunService evalRunService;
@@ -87,6 +97,9 @@ public class ReleaseGateService {
     private final RerankProvider rerankProvider;
     private final KbProperties properties;
     private final Executor gateExecutor;
+
+    /** 本进程正在排队或执行的门禁。 */
+    private final Set<String> gatesInFlight = ConcurrentHashMap.newKeySet();
 
     public ReleaseGateService(AppVersionService appVersionService,
                               AppReleaseSnapshotService releaseSnapshotService,
@@ -216,6 +229,7 @@ public class ReleaseGateService {
      * @param appVersionId version business id
      */
     private void submitGate(String appVersionId) {
+        gatesInFlight.add(appVersionId);
         try {
             gateExecutor.execute(() -> {
                 try {
@@ -224,13 +238,56 @@ public class ReleaseGateService {
                     log.error("release gate pass failed, errorCode={}, appVersionId={}",
                             ErrorCode.INTERNAL_ERROR, appVersionId, e);
                     failGate(appVersionId);
+                } finally {
+                    gatesInFlight.remove(appVersionId);
                 }
             });
         } catch (RejectedExecutionException e) {
             log.error("release gate rejected by a saturated executor, errorCode={}, appVersionId={}",
                     ErrorCode.INTERNAL_ERROR, appVersionId, e);
             failGate(appVersionId);
+            gatesInFlight.remove(appVersionId);
         }
+    }
+
+    /**
+     * 定时收尾被进程退出打断的门禁。
+     */
+    @Scheduled(fixedDelayString = "${kb.gate.recovery-interval-ms:60000}")
+    public void recoverInterruptedGates() {
+        if (!properties.getGate().isRecoveryEnabled()) {
+            return;
+        }
+        try {
+            closeInterruptedGates();
+        } catch (Exception e) {
+            log.error("interrupted release gate scan failed, errorCode={}", ErrorCode.INTERNAL_ERROR, e);
+        }
+    }
+
+    /**
+     * 把没有执行者的门禁改为可重试的结论。
+     *
+     * <p>门禁任务只存在于内存里，进程退出后版本会一直停在 {@code GATING}，而 {@link #release} 拒绝从这个状态
+     * 发布，强制发布也不行。这里不自动重跑：双跑评测要消耗模型调用，由运维决定何时重新发布。
+     *
+     * @return 处理的版本数
+     */
+    public int closeInterruptedGates() {
+        LocalDateTime startedBefore = LocalDateTime.now()
+                .minus(Duration.ofMillis(properties.getGate().getRunTimeoutMs())).minus(RECOVERY_GRACE);
+        int closed = 0;
+        for (String appVersionId : appVersionService.gatingSince(startedBefore)) {
+            // 排在队列里的门禁可能等得比时限更久，只要本进程还持有它就不是中断。
+            if (gatesInFlight.contains(appVersionId)) {
+                continue;
+            }
+            log.error("release gate was interrupted by a process exit, errorCode={}, appVersionId={}",
+                    ErrorCode.INTERNAL_ERROR, appVersionId);
+            failGate(appVersionId);
+            closed++;
+        }
+        return closed;
     }
 
     /**
@@ -467,6 +524,7 @@ public class ReleaseGateService {
         if (CollectionUtils.isEmpty(results)) {
             return List.of();
         }
+        Set<String> refusalCaseIds = refusalCaseIdsOf(run);
         List<FinalAnswerCaseOutcome> outcomes = new ArrayList<>(results.size());
         for (EvalResult result : results) {
             outcomes.add(new FinalAnswerCaseOutcome(result.getCaseId(), result.getAnswerScore(),
@@ -474,9 +532,19 @@ public class ReleaseGateService {
                     result.getAnswerCompleteness(), result.getCitationCorrectness(),
                     result.getCitationCompleteness(), result.getRefusalCorrect(),
                     result.getGenerationLatencyMs(), Boolean.TRUE.equals(result.getAnswerJudgeRequested()),
-                    isDegraded(result.getDegraded())));
+                    isDegraded(result.getDegraded()), refusalCaseIds.contains(result.getCaseId())));
         }
         return outcomes;
+    }
+
+    /** 从评测执行时固定下来的用例输入里取，用例之后被修改也不影响这次门禁的统计。 */
+    private Set<String> refusalCaseIdsOf(EvalRun run) {
+        if (run.getCaseInputs() == null || run.getCaseInputs().isBlank()) {
+            return Set.of();
+        }
+        return JsonUtil.parse(run.getCaseInputs(), new TypeReference<List<EvalCaseInput>>() { }).stream()
+                .filter(input -> Boolean.TRUE.equals(input.expectedRefusal()))
+                .map(EvalCaseInput::caseId).collect(Collectors.toSet());
     }
 
     private GateDecision combine(GateDecision retrievalDecision, FinalAnswerGateDecision answerDecision) {
@@ -498,7 +566,7 @@ public class ReleaseGateService {
             return false;
         }
         List<String> markers = JsonUtil.parse(degradedJson,
-                new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {
+                new TypeReference<List<String>>() {
                 });
         return CollectionUtils.isNotEmpty(markers);
     }

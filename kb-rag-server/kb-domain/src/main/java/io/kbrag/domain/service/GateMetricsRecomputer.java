@@ -22,6 +22,9 @@ import java.util.Map;
  * also makes the tolerance meaningful: {@code 1/N} is only a sensible noise floor when both sides share
  * the same {@code N}.
  *
+ * <p>没有标准证据的拒答题先行剔除：它们既会压低两侧分数，又会虚增有效题数，让证据不足的评测集越过
+ * 最少题数的要求。它们由终答门禁考察。
+ *
  * <p>A pure function over plain values, deliberately free of persistence and retrieval types.
  *
  * @author owlzhangfq@gmail.com
@@ -112,7 +115,7 @@ public class GateMetricsRecomputer {
             return byCase;
         }
         for (GateCaseOutcome outcome : outcomes) {
-            if (outcome != null && outcome.caseId() != null) {
+            if (outcome != null && outcome.caseId() != null && outcome.hasEvidence()) {
                 byCase.putIfAbsent(outcome.caseId(), outcome);
             }
         }

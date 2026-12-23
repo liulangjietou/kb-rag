@@ -19,6 +19,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -54,6 +56,9 @@ public class IndexSnapshotService {
     /** Sequence of the first snapshot of a knowledge base. */
     private static final int FIRST_SEQUENCE = 1;
 
+    /** 远长于单次复制的超时上限，超过它仍在构建只可能是进程已经退出。 */
+    private static final Duration BUILD_ABANDONED_AFTER = Duration.ofHours(6);
+
     private final IndexAliasManager indexAliasManager;
     private final IndexNaming indexNaming;
     private final FulltextStore fulltextStore;
@@ -64,10 +69,12 @@ public class IndexSnapshotService {
     /**
      * Snapshots every engine of one knowledge base.
      *
-     * <p>Fails on the first engine that cannot be copied, without cleaning up the ones already copied: the
-     * caller is releasing several knowledge bases and has to undo all of them together, so a partial cleanup
-     * here would only hide from it what there is to undo. It gets the created names back through the
-     * exception free path or by holding on to what earlier calls returned.
+     * <p>先登记再复制：登记行是物理索引唯一的线索，反过来做的话，复制之后、登记之前失败的索引谁也找不到。
+     * 任一引擎失败时，本次已经登记的全部在这里撤回，因为调用方只拿得到成功返回的名字；它只需撤回此前
+     * 其他知识库的快照。
+     *
+     * <p>登记本身也是对名字的占用。两个应用同时发布同一个知识库会算出相同序号，后登记的那个撞唯一键失败，
+     * 此时名字不属于它，不能去删。
      *
      * @param kbId knowledge base business id
      * @return one snapshot descriptor per engine, in write order
@@ -80,13 +87,19 @@ public class IndexSnapshotService {
         for (IndexTarget target : targets) {
             String snapshotName = indexNaming.snapshotPhysicalName(tenantId, kbId,
                     target.embeddingSegment(), sequence);
-            if (target.engine() == VectorEngine.ES) {
-                fulltextStore.snapshotIndex(target.physicalIndexName(), snapshotName);
-            } else {
-                vectorStore.snapshotIndex(target.physicalIndexName(), snapshotName);
+            try {
+                register(kbId, target, snapshotName, indexNaming.snapshotSegment(sequence));
+                created.add(new AppIndexSnapshot(kbId, target.engine().code(), snapshotName));
+                if (target.engine() == VectorEngine.ES) {
+                    fulltextStore.snapshotIndex(target.physicalIndexName(), snapshotName);
+                } else {
+                    vectorStore.snapshotIndex(target.physicalIndexName(), snapshotName);
+                }
+                markStatus(snapshotName, IndexRegistryStatus.ACTIVE);
+            } catch (RuntimeException e) {
+                drop(created);
+                throw e;
             }
-            register(kbId, target, snapshotName, indexNaming.snapshotSegment(sequence));
-            created.add(new AppIndexSnapshot(kbId, target.engine().code(), snapshotName));
         }
         log.info("index snapshot created, kbId={}, sequence={}, indexes={}",
                 kbId, sequence, created.stream().map(AppIndexSnapshot::physicalIndexName).toList());
@@ -94,12 +107,14 @@ public class IndexSnapshotService {
     }
 
     /**
-     * Deletes snapshot indices and marks their registry rows for cleanup.
+     * Marks the registry rows of snapshot indices for cleanup and deletes the indices.
      *
      * <p>Best effort per snapshot: a name that cannot be deleted is logged and the remaining ones are still
      * attempted. The two callers are a release rolling its own half built snapshots back and the retention
      * pass retiring expired ones, and for both the worst outcome of a failure is an index that costs disk -
      * far cheaper than abandoning the rest of the cleanup.
+     *
+     * <p>先标记再删除：引擎此刻不可用时，待清理标记留给 {@link #retryUnfinishedCleanup()}。
      *
      * @param snapshots snapshots to drop, ignored when empty
      */
@@ -109,21 +124,69 @@ public class IndexSnapshotService {
         }
         for (AppIndexSnapshot snapshot : snapshots) {
             try {
-                if (VectorEngine.from(snapshot.engine()) == VectorEngine.ES) {
-                    fulltextStore.dropIndex(snapshot.physicalIndexName());
-                } else {
-                    vectorStore.dropIndex(snapshot.physicalIndexName());
-                }
-                indexRegistryMapper.update(null, new LambdaUpdateWrapper<IndexRegistry>()
-                        .set(IndexRegistry::getStatus, IndexRegistryStatus.PENDING_CLEANUP)
-                        .eq(IndexRegistry::getPhysicalIndexName, snapshot.physicalIndexName()));
+                markStatus(snapshot.physicalIndexName(), IndexRegistryStatus.PENDING_CLEANUP);
+                dropPhysical(snapshot.engine(), snapshot.physicalIndexName());
             } catch (Exception e) {
                 log.error("snapshot index could not be dropped, errorCode={}, index={}",
                         ErrorCode.INTERNAL_ERROR, snapshot.physicalIndexName(), e);
             }
         }
-        log.info("snapshot indexes dropped, count={}, indexes={}", snapshots.size(),
+        log.info("snapshot indexes retired, count={}, indexes={}", snapshots.size(),
                 snapshots.stream().map(AppIndexSnapshot::physicalIndexName).toList());
+    }
+
+    /**
+     * 再次删除此前没删掉的快照，以及进程中途退出留下的半成品。
+     *
+     * <p>登记行删完也保留：序号由它推算，删掉会让新快照用上旧名字。因此每次都会重新看到已经清理过的行，
+     * 先探测再删除，物理索引已不存在的直接略过。
+     *
+     * @return 本次实际删除的物理索引数
+     */
+    public int retryUnfinishedCleanup() {
+        LocalDateTime abandonedBefore = LocalDateTime.now().minus(BUILD_ABANDONED_AFTER);
+        List<IndexRegistry> rows = indexRegistryMapper.selectList(new LambdaQueryWrapper<IndexRegistry>()
+                .likeRight(IndexRegistry::getSnapshotVersion, KbConstants.SNAPSHOT_SEGMENT_PREFIX)
+                .and(unfinished -> unfinished
+                        .eq(IndexRegistry::getStatus, IndexRegistryStatus.PENDING_CLEANUP)
+                        .or(building -> building
+                                .eq(IndexRegistry::getStatus, IndexRegistryStatus.BUILDING)
+                                .lt(IndexRegistry::getUpdatedAt, abandonedBefore))));
+        int dropped = 0;
+        for (IndexRegistry row : rows) {
+            try {
+                if (row.getStatus() == IndexRegistryStatus.BUILDING) {
+                    markStatus(row.getPhysicalIndexName(), IndexRegistryStatus.PENDING_CLEANUP);
+                }
+                if (physicalExists(row.getEngine(), row.getPhysicalIndexName())) {
+                    dropPhysical(row.getEngine(), row.getPhysicalIndexName());
+                    dropped++;
+                }
+            } catch (Exception e) {
+                log.error("leftover snapshot index could not be dropped, errorCode={}, index={}",
+                        ErrorCode.INTERNAL_ERROR, row.getPhysicalIndexName(), e);
+            }
+        }
+        return dropped;
+    }
+
+    private boolean physicalExists(String engine, String physicalIndexName) {
+        return VectorEngine.from(engine) == VectorEngine.ES
+                ? fulltextStore.indexExists(physicalIndexName) : vectorStore.indexExists(physicalIndexName);
+    }
+
+    private void dropPhysical(String engine, String physicalIndexName) {
+        if (VectorEngine.from(engine) == VectorEngine.ES) {
+            fulltextStore.dropIndex(physicalIndexName);
+        } else {
+            vectorStore.dropIndex(physicalIndexName);
+        }
+    }
+
+    private void markStatus(String physicalIndexName, IndexRegistryStatus status) {
+        indexRegistryMapper.update(null, new LambdaUpdateWrapper<IndexRegistry>()
+                .set(IndexRegistry::getStatus, status)
+                .eq(IndexRegistry::getPhysicalIndexName, physicalIndexName));
     }
 
     /**
@@ -229,7 +292,7 @@ public class IndexSnapshotService {
     }
 
     /**
-     * Registers one snapshot index.
+     * Registers one snapshot index as being built.
      *
      * <p>The schema version and the embedding identity are copied from the source target rather than read from
      * the current provider configuration: a clone reproduces the mapping of the index it came from, so the row
@@ -241,14 +304,6 @@ public class IndexSnapshotService {
      * @param snapshotSegment snapshot segment of that name
      */
     private void register(String kbId, IndexTarget source, String snapshotName, String snapshotSegment) {
-        IndexRegistry existing = indexRegistryMapper.selectOne(new LambdaQueryWrapper<IndexRegistry>()
-                .eq(IndexRegistry::getPhysicalIndexName, snapshotName)
-                .last("limit 1"));
-        if (existing != null) {
-            existing.setStatus(IndexRegistryStatus.ACTIVE);
-            indexRegistryMapper.updateById(existing);
-            return;
-        }
         IndexRegistry sourceRow = indexRegistryMapper.selectOne(new LambdaQueryWrapper<IndexRegistry>()
                 .eq(IndexRegistry::getPhysicalIndexName, source.physicalIndexName())
                 .last("limit 1"));
@@ -266,7 +321,7 @@ public class IndexSnapshotService {
         registry.setSnapshotVersion(snapshotSegment);
         registry.setSchemaVersion(sourceRow == null
                 ? KbConstants.INDEX_SCHEMA_VERSION : sourceRow.getSchemaVersion());
-        registry.setStatus(IndexRegistryStatus.ACTIVE);
+        registry.setStatus(IndexRegistryStatus.BUILDING);
         indexRegistryMapper.insert(registry);
     }
 }

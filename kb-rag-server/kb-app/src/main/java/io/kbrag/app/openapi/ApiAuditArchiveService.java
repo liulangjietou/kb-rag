@@ -93,7 +93,7 @@ public class ApiAuditArchiveService {
             }
             long maxId = batch.get(batch.size() - 1).getId();
             byte[] payload = gzipOf(batch);
-            objectStorage.put(objectKeyOf(horizon), new ByteArrayInputStream(payload),
+            objectStorage.put(objectKeyOf(horizon, maxId), new ByteArrayInputStream(payload),
                     payload.length, CONTENT_TYPE_GZIP);
             int deleted = apiAuditLogMapper.purgeArchived(maxId, horizon, batchSize);
             archivedTotal += deleted;
@@ -111,16 +111,18 @@ public class ApiAuditArchiveService {
     /**
      * Object key of one archive batch.
      *
-     * <p>Includes a second precision stamp so two batches of the same pass, and two passes of the same day,
-     * never overwrite one another - an overwritten archive is a silently lost audit trail.
+     * <p>Carries the time of the pass and the last row id of the batch. The stamp alone is second precision,
+     * so two small batches of one pass would share it and the later would overwrite the earlier - after the
+     * rows of the earlier one were already deleted, a silently lost audit trail.
      *
      * @param horizon retention horizon of this pass
+     * @param maxId   last row id of the batch
      * @return object storage key under the configured prefix
      */
-    private String objectKeyOf(LocalDateTime horizon) {
+    private String objectKeyOf(LocalDateTime horizon, long maxId) {
         return properties.getOpenApi().getAuditArchivePrefix()
                 + horizon.format(DATE_FORMAT) + "/"
-                + LocalDateTime.now().format(STAMP_FORMAT) + OBJECT_SUFFIX;
+                + LocalDateTime.now().format(STAMP_FORMAT) + "-" + maxId + OBJECT_SUFFIX;
     }
 
     /**

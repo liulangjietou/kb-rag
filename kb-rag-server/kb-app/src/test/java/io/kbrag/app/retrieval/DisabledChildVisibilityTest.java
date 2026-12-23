@@ -95,7 +95,7 @@ class DisabledChildVisibilityTest {
     private DisabledChildVisibility.DisabledChild disabledChild(String chunkId) {
         // No offsets: this suite is about which parents survive the switch, which the M9 precise redaction
         // does not change. The redaction itself is covered by ParentTextRedactorTest and RetrievalServiceTest.
-        return new DisabledChildVisibility.DisabledChild(chunkId, null, null);
+        return new DisabledChildVisibility.DisabledChild(chunkId, null, null, null);
     }
 
     private RetrievalCandidate candidate(String chunkId, String parentId) {

@@ -1,0 +1,259 @@
+{
+  "version": "1.0",
+  "replay_id": "released-multi-kb",
+  "description": "对已发布应用版本做多知识库回放：核对路由结果、实际引用的文档与文档版本。不参与单库调参，也不计入单库评测分数。",
+  "knowledge_bases": [
+    {
+      "alias": "hr",
+      "name": "企业回放-行政人事制度",
+      "description": "现行有效的员工考勤、休假、差旅报销与福利制度。"
+    },
+    {
+      "alias": "cs",
+      "name": "企业回放-客户服务政策",
+      "description": "面向客户的退换货与质保、服务等级协议（SLA）赔付、会员订阅与计费政策。"
+    },
+    {
+      "alias": "ops",
+      "name": "企业回放-技术运维手册",
+      "description": "内部工程团队使用的 API 网关错误码、系统架构、应急处置、发布与告警手册。"
+    },
+    {
+      "alias": "archive",
+      "name": "企业回放-已废止制度",
+      "description": "已废止的历史制度，仅用于查询 2025 年及以前的规则。"
+    }
+  ],
+  "documents": [
+    {
+      "kb": "hr",
+      "file_name": "docs/hr-01-leave-and-attendance.md",
+      "content_hash_sha256": "2fa74cc1f6375b67d326f8942fba42631711b21e1ff700e55dea5ce970c51ce0"
+    },
+    {
+      "kb": "hr",
+      "file_name": "docs/hr-02-travel-and-reimbursement.docx",
+      "content_hash_sha256": "6eedb36a3744bf0a80cb0526c30d08bd11da2385e956e1101faff4cbb92d38df"
+    },
+    {
+      "kb": "hr",
+      "file_name": "docs/hr-03-expense-matrix.xlsx",
+      "content_hash_sha256": "5b6582c0fe665f27063f496144889a09b95d3cf676de5d87b28d7d62f55b5159"
+    },
+    {
+      "kb": "cs",
+      "file_name": "docs/cs-01-refund-and-warranty.md",
+      "content_hash_sha256": "581fcddc7b13fa30e19349111453dd9f2fd864a5f0d44c37074bde246e0ae4ad"
+    },
+    {
+      "kb": "cs",
+      "file_name": "docs/cs-02-sla-and-escalation.docx",
+      "content_hash_sha256": "18e1de763d4728a276fa2eca21391fc697eed953f1f54353cc9347ef3cdcd394"
+    },
+    {
+      "kb": "cs",
+      "file_name": "docs/cs-03-membership-and-billing.xlsx",
+      "content_hash_sha256": "9a812ece3ce939033ac15ce2aed51bf093a8f635531949f3faada130c4bb9487"
+    },
+    {
+      "kb": "ops",
+      "file_name": "docs/ops-01-api-gateway-runbook.md",
+      "content_hash_sha256": "c4dcb9b5b7a70db9443c2a82650812280073d72cb47f3756deb0fa6ac9994f9b"
+    },
+    {
+      "kb": "ops",
+      "file_name": "docs/ops-02-incident-architecture-guide.pdf",
+      "content_hash_sha256": "ea83d1e1e5e4ffcd799b41e0167c7d63347c3bdfa090e9fcd91b9e2ebea66bd1"
+    },
+    {
+      "kb": "ops",
+      "file_name": "docs/ops-03-deployment-and-alerts.pdf",
+      "content_hash_sha256": "483001bee7000bc62e149bd2585f8bc37b7243e4f7b13b2d609e9fe3365cb239"
+    },
+    {
+      "kb": "archive",
+      "file_name": "replay/docs/archive-01-leave-policy-2025.md",
+      "content_hash_sha256": "75d4ff0336fb6464ed767d6d55b162fde61b72443c6897dd84819252d120e098"
+    }
+  ],
+  "late_documents": [
+    {
+      "kb": "hr",
+      "file_name": "replay/docs/late-01-remote-work-notice.md",
+      "content_hash_sha256": "6102c8cafb35185d98fd86b1790a2ae3cc3249be442c64c289cbc84839023ba7"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "rep-001",
+      "scenario": "similar_policy",
+      "query": "按现行制度，今年没休完的年假最晚可以顺延到什么时候？",
+      "required_kbs": [
+        "hr"
+      ],
+      "excluded_kbs": [],
+      "required_docs": [
+        "docs/hr-01-leave-and-attendance.md"
+      ],
+      "forbidden_docs": [
+        "replay/docs/archive-01-leave-policy-2025.md"
+      ],
+      "answer_contains": [
+        "3 月 31 日"
+      ],
+      "answer_excludes": [],
+      "note": "现行与废止制度同时在库，必须依据现行版"
+    },
+    {
+      "case_id": "rep-002",
+      "scenario": "similar_policy",
+      "query": "现行考勤制度下，每个月最多可以提交几次个人原因补卡？",
+      "required_kbs": [
+        "hr"
+      ],
+      "excluded_kbs": [],
+      "required_docs": [
+        "docs/hr-01-leave-and-attendance.md"
+      ],
+      "forbidden_docs": [
+        "replay/docs/archive-01-leave-policy-2025.md"
+      ],
+      "answer_contains": [
+        "4 次"
+      ],
+      "answer_excludes": [],
+      "note": "两版制度数字不同，防止引用废止版"
+    },
+    {
+      "case_id": "rep-003",
+      "scenario": "similar_policy",
+      "query": "查一下已废止的 2025 版考勤制度：当时没休完的年假顺延到哪一天？",
+      "required_kbs": [
+        "archive"
+      ],
+      "excluded_kbs": [],
+      "required_docs": [
+        "replay/docs/archive-01-leave-policy-2025.md"
+      ],
+      "forbidden_docs": [
+        "docs/hr-01-leave-and-attendance.md"
+      ],
+      "answer_contains": [
+        "1 月 31 日"
+      ],
+      "answer_excludes": [],
+      "note": "明确询问历史版时必须依据废止版"
+    },
+    {
+      "case_id": "rep-004",
+      "scenario": "misrouting",
+      "query": "客户打电话来说接口一直返回 YF-42901，这个错误码是什么意思？",
+      "required_kbs": [
+        "ops"
+      ],
+      "excluded_kbs": [],
+      "required_docs": [
+        "docs/ops-01-api-gateway-runbook.md"
+      ],
+      "forbidden_docs": [],
+      "answer_contains": [
+        "限流"
+      ],
+      "answer_excludes": [],
+      "note": "客服口吻的问题，依据在运维库"
+    },
+    {
+      "case_id": "rep-005",
+      "scenario": "misrouting",
+      "query": "我出差期间忘记打卡了，要在几个工作日内提交补卡申请？",
+      "required_kbs": [
+        "hr"
+      ],
+      "excluded_kbs": [
+        "cs",
+        "ops"
+      ],
+      "required_docs": [
+        "docs/hr-01-leave-and-attendance.md"
+      ],
+      "forbidden_docs": [],
+      "answer_contains": [
+        "5 个工作日"
+      ],
+      "answer_excludes": [],
+      "note": "同时出现出差与补卡，依据在考勤制度"
+    },
+    {
+      "case_id": "rep-006",
+      "scenario": "misrouting",
+      "query": "发生 P1 故障时，对外 SLA 的响应承诺是什么，内部应急处置按哪些阶段推进？",
+      "required_kbs": [
+        "cs",
+        "ops"
+      ],
+      "excluded_kbs": [],
+      "required_docs": [
+        "docs/cs-02-sla-and-escalation.docx",
+        "docs/ops-02-incident-architecture-guide.pdf"
+      ],
+      "forbidden_docs": [],
+      "answer_contains": [],
+      "answer_excludes": [],
+      "note": "答案跨两个库，只选中其中一个就会漏答"
+    },
+    {
+      "case_id": "rep-007",
+      "scenario": "figure_only",
+      "query": "高可用架构图底层的存储部分，MySQL 那个框里除了主从还写了什么？",
+      "required_kbs": [
+        "ops"
+      ],
+      "excluded_kbs": [],
+      "required_docs": [
+        "docs/ops-02-incident-architecture-guide.pdf"
+      ],
+      "forbidden_docs": [],
+      "answer_contains": [
+        "只读副本"
+      ],
+      "answer_excludes": [],
+      "note": "文字层没有这个节点，只画在图里"
+    },
+    {
+      "case_id": "rep-008",
+      "scenario": "figure_only",
+      "query": "金丝雀发布决策流程图里，全量发布之后旧版镜像要保留多久？",
+      "required_kbs": [
+        "ops"
+      ],
+      "excluded_kbs": [],
+      "required_docs": [
+        "docs/ops-03-deployment-and-alerts.pdf"
+      ],
+      "forbidden_docs": [],
+      "answer_contains": [
+        "7 天"
+      ],
+      "answer_excludes": [],
+      "figure_text": [
+        "旧版镜像保留"
+      ],
+      "note": "保留时长只出现在流程图中"
+    },
+    {
+      "case_id": "rep-009",
+      "scenario": "post_release",
+      "query": "远程办公每周可以申请几天，要在前一天几点之前提交？",
+      "required_kbs": [],
+      "excluded_kbs": [],
+      "required_docs": [],
+      "forbidden_docs": [],
+      "answer_contains": [],
+      "answer_excludes": [
+        "17:30",
+        "YF-RW"
+      ],
+      "note": "发布后才新增的通知，正式版不得引用或答出"
+    }
+  ]
+}

@@ -121,7 +121,7 @@ def _make_handler(state: _MockKbRagState):
                 file_name = body[idx + len(marker) : end_idx].decode("utf-8")
                 docs = state.docs_by_kb.setdefault(kb_id, [])
                 doc = {
-                    "doc_id": f"doc_{len(docs) + 1:04d}",
+                    "doc_id": f"doc_{kb_id}_{len(docs) + 1:04d}",
                     "kb_id": kb_id,
                     "file_name": file_name,
                     "process_status": "PARSING",

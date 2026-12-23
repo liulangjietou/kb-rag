@@ -33,9 +33,9 @@ class FinalAnswerGateJudgeTest {
     @Test
     void shouldBlockWhenAQualityDimensionRegressesBeyondTolerance() {
         FinalAnswerMetrics candidate = new FinalAnswerMetrics(4.5d, 4.5d, 4.1d, 4.5d,
-                4.5d, 4.5d, 0.98d, 100, 0, 100);
+                4.5d, 4.5d, 0.98d, 100, 0, 100, null, 0.02d, 0);
         FinalAnswerMetrics baseline = new FinalAnswerMetrics(4.5d, 4.5d, 4.4d, 4.5d,
-                4.5d, 4.5d, 0.98d, 100, 0, 100);
+                4.5d, 4.5d, 0.98d, 100, 0, 100, null, 0.02d, 0);
 
         FinalAnswerGateDecision decision = judge.judge(comparison(candidate, baseline, 100, 0),
                 new AnswerGateConfig(), 50, 0.2d, 2.0d);
@@ -66,6 +66,7 @@ class FinalAnswerGateJudgeTest {
     }
 
     private FinalAnswerMetrics metrics(double value) {
-        return new FinalAnswerMetrics(value, value, value, value, value, value, 1.0d, 50, 0, 100);
+        return new FinalAnswerMetrics(value, value, value, value, value, value, 1.0d, 50, 0, 100,
+                null, 0.0d, 0);
     }
 }

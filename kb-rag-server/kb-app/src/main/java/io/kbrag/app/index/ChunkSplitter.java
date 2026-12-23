@@ -81,11 +81,12 @@ public class ChunkSplitter {
      * @param embeddingConfigured {@code true} when the vector route is available
      * @param standaloneImage     {@code true} when the document is one uploaded image
      * @param pageStrategy        {@code true} when the page strategy applies to this document
+     * @param generation          登记本次写入分片的清单，切分中途失败时据此撤回
      */
     public record SplitRequest(Document document, DocumentVersion version, ProxiedContent proxied,
                                List<PageRange> pageRanges, KbIndexConfig config,
                                boolean embeddingConfigured, boolean standaloneImage,
-                               boolean pageStrategy) {
+                               boolean pageStrategy, ChunkGeneration generation) {
     }
 
     /**
@@ -254,6 +255,7 @@ public class ChunkSplitter {
         chunk.setEnabled(ENABLED);
         chunk.setMetadata(metadata);
         chunk.setEmbeddingStatus(embeddingConfigured ? EmbeddingStatus.PENDING : EmbeddingStatus.SKIPPED);
+        request.generation().record(chunk);
         chunkMapper.insert(chunk);
         return chunk;
     }

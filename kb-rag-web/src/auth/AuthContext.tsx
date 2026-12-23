@@ -1,8 +1,9 @@
 // Author: owlzhangfq@gmail.com
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { isAxiosError } from 'axios';
 import { getCurrentUser, logout as revokeSession } from '../api/auth';
-import { clearToken, getToken, setToken as persistToken } from '../api/authStorage';
+import { clearToken, getToken, onSessionExpired, setToken as persistToken } from '../api/authStorage';
 import type { CurrentUser } from '../api/types';
 
 interface AuthState {
@@ -11,6 +12,8 @@ interface AuthState {
   mustChangePassword: boolean;
   /** True while an existing token from localStorage is being validated against /auth/me. */
   initializing: boolean;
+  /** 会话未被服务端否认，只是暂时没能读到账号信息（网络中断、服务重启）。 */
+  verificationFailed: boolean;
 }
 
 interface AuthContextValue extends AuthState {
@@ -26,6 +29,8 @@ interface AuthContextValue extends AuthState {
   loginSuccess: (token: string, mustChangePassword: boolean) => void;
   passwordChanged: () => void;
   logout: () => void;
+  /** 重新读取账号信息，用于 verificationFailed 之后的重试。 */
+  retryVerification: () => void;
   /** Whether the session holds one code. */
   can: (code: string) => boolean;
   /** Whether the session holds at least one of several codes, matching the server's "any of" rule. */
@@ -39,7 +44,12 @@ const EMPTY_STATE: AuthState = {
   user: null,
   mustChangePassword: false,
   initializing: false,
+  verificationFailed: false,
 };
+
+function rejectedByServer(error: unknown): boolean {
+  return isAxiosError(error) && error.response?.status === 401;
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({
@@ -47,7 +57,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user: null,
     mustChangePassword: false,
     initializing: true,
+    verificationFailed: false,
   });
+
+  /**
+   * 读取会话对应的账号与权限。只有服务端明确返回 401 才算会话失效；网络错误和 5xx
+   * 保留凭证并允许重试，否则服务重启的几秒钟里刷新页面的人都会被登出。
+   */
+  const verifySession = useCallback((token: string) => {
+    getCurrentUser()
+      .then((user) => {
+        // 等待期间可能已退出或换了账号，迟到的结果不能覆盖当前会话。
+        if (getToken() !== token) return;
+        setState({
+          token,
+          user,
+          mustChangePassword: user.must_change_password,
+          initializing: false,
+          verificationFailed: false,
+        });
+      })
+      .catch((error: unknown) => {
+        if (rejectedByServer(error)) {
+          if (getToken() === token) clearToken();
+          if (!getToken()) setState(EMPTY_STATE);
+          return;
+        }
+        if (getToken() !== token) return;
+        setState((prev) => ({ ...prev, initializing: false, verificationFailed: true }));
+      });
+  }, []);
+
+  useEffect(() => onSessionExpired(() => setState(EMPTY_STATE)), []);
 
   // On app start, an existing token must be re-validated: it tells us the current account, the
   // permissions of the session and whether a forced password change is still pending after a refresh.
@@ -57,20 +98,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState((prev) => ({ ...prev, initializing: false }));
       return;
     }
-    getCurrentUser()
-      .then((user) => {
-        setState({
-          token,
-          user,
-          mustChangePassword: user.must_change_password,
-          initializing: false,
-        });
-      })
-      .catch(() => {
-        // Invalid/expired token: the response interceptor already cleared storage on 401.
-        setState(EMPTY_STATE);
-      });
-  }, []);
+    verifySession(token);
+  }, [verifySession]);
+
+  const retryVerification = useCallback(() => {
+    const token = getToken();
+    if (!token) {
+      setState(EMPTY_STATE);
+      return;
+    }
+    setState((prev) => ({ ...prev, initializing: true, verificationFailed: false }));
+    verifySession(token);
+  }, [verifySession]);
 
   const loginSuccess = useCallback((token: string, mustChangePassword: boolean) => {
     persistToken(token);
@@ -78,11 +117,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // token and nothing else, and the screen the session lands on is chosen from its permissions. A
     // router that rendered before /auth/me answered would read "no permissions" and park a perfectly
     // entitled account on the no-access page. The guard's spinner covers the round trip instead.
-    setState({ token, user: null, mustChangePassword, initializing: true });
-    getCurrentUser()
-      .then((user) => setState((prev) => ({ ...prev, user, initializing: false })))
-      .catch(() => setState((prev) => ({ ...prev, initializing: false })));
-  }, []);
+    setState({ token, user: null, mustChangePassword, initializing: true, verificationFailed: false });
+    verifySession(token);
+  }, [verifySession]);
 
   const passwordChanged = useCallback(() => {
     setState((prev) => ({ ...prev, mustChangePassword: false }));
@@ -119,10 +156,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginSuccess,
       passwordChanged,
       logout,
+      retryVerification,
       can,
       canAny,
     }),
-    [state, loginSuccess, passwordChanged, logout, can, canAny],
+    [state, loginSuccess, passwordChanged, logout, retryVerification, can, canAny],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

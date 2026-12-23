@@ -142,6 +142,7 @@ public class EvalDatasetController {
     /** 基于知识库现有分片，由对话模型辅助生成候选评测用例草稿（不自动落库）。 */
     @PostMapping("/api/v1/kb/{kbId}/eval-datasets/generate-drafts")
     @RequiresPermission(PermissionCodes.EVAL_WRITE)
+    @AuditedOperation(module = "EVAL", action = "GENERATE_DRAFTS", targetType = "KNOWLEDGE_BASE", targetId = "#kbId")
     public Result<List<SyntheticDraftResponse>> generateDrafts(
             @PathVariable String kbId,
             @RequestParam(name = "count", defaultValue = "5") int count) {

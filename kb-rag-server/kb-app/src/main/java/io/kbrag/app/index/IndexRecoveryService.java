@@ -90,7 +90,8 @@ public class IndexRecoveryService {
         LocalDateTime staleBefore = LocalDateTime.now()
                 .minusMinutes(properties.getIndex().getRecoveryTimeoutMinutes());
         int resumed = closeInterruptedTasks(staleBefore);
-        return resumed + resumeDocuments(staleBefore);
+        resumed += resumeDocuments(staleBefore);
+        return resumed + resumeQueuedVersions(staleBefore);
     }
 
     /**
@@ -169,6 +170,69 @@ public class IndexRecoveryService {
         return resumed;
     }
 
+    /**
+     * 续跑排队时就丢失的新版本。
+     *
+     * <p>给已有文档上传新版本时，文档在线程开工之前仍显示旧版本的状态，按文档状态扫不到它，任务行也还没有
+     * 创建，版本自己的「构建中」是唯一的痕迹。
+     */
+    private int resumeQueuedVersions(LocalDateTime staleBefore) {
+        int resumed = 0;
+        long cursor = 0;
+        while (resumed < properties.getIndex().getRecoveryBatchSize()) {
+            List<DocumentVersion> page = documentVersionMapper.selectList(new LambdaQueryWrapper<DocumentVersion>()
+                    .eq(DocumentVersion::getStatus, DocumentVersionStatus.BUILDING)
+                    .lt(DocumentVersion::getUpdatedAt, staleBefore)
+                    .gt(DocumentVersion::getId, cursor)
+                    .orderByAsc(DocumentVersion::getId)
+                    .last("limit " + PAGE_SIZE));
+            if (CollectionUtils.isEmpty(page)) {
+                return resumed;
+            }
+            for (DocumentVersion version : page) {
+                if (resumed < properties.getIndex().getRecoveryBatchSize() && resumeQueued(version)) {
+                    resumed++;
+                }
+            }
+            cursor = page.get(page.size() - 1).getId();
+        }
+        return resumed;
+    }
+
+    private boolean resumeQueued(DocumentVersion version) {
+        if (taskDispatcher.isInFlight(version.getVersionId())) {
+            return false;
+        }
+        Document document = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
+                .eq(Document::getDocId, version.getDocId())
+                .eq(Document::getTrashed, NOT_TRASHED)
+                .last("limit 1"));
+        // 处理中的文档由上一步负责；等待确认的停在人手里，不是中断。
+        if (document == null || PROCESSING.contains(document.getProcessStatus())
+                || document.getProcessStatus() == ProcessStatus.PENDING_CONFIRM) {
+            return false;
+        }
+        boolean superseded = documentVersionMapper.selectCount(new LambdaQueryWrapper<DocumentVersion>()
+                .eq(DocumentVersion::getDocId, version.getDocId())
+                .gt(DocumentVersion::getId, version.getId())) > 0;
+        if (superseded) {
+            // 续跑成功就会激活，旧内容会顶掉更新的版本。
+            failVersion(version.getVersionId());
+            log.info("interrupted version closed because a newer one exists, docId={}, versionId={}",
+                    version.getDocId(), version.getVersionId());
+            return false;
+        }
+        return submitAttributed(document, version.getVersionId(),
+                () -> indexPipelineService.submit(version.getVersionId()));
+    }
+
+    private void failVersion(String versionId) {
+        documentVersionMapper.update(null, new LambdaUpdateWrapper<DocumentVersion>()
+                .set(DocumentVersion::getStatus, DocumentVersionStatus.BUILD_FAILED)
+                .eq(DocumentVersion::getVersionId, versionId)
+                .eq(DocumentVersion::getStatus, DocumentVersionStatus.BUILDING));
+    }
+
     private boolean resume(Document document) {
         DocumentVersion building = documentVersionMapper.selectOne(new LambdaQueryWrapper<DocumentVersion>()
                 .eq(DocumentVersion::getDocId, document.getDocId())
@@ -208,10 +272,7 @@ public class IndexRecoveryService {
                 .eq(Document::getDocId, document.getDocId())
                 .in(Document::getProcessStatus, PROCESSING));
         if (building != null) {
-            documentVersionMapper.update(null, new LambdaUpdateWrapper<DocumentVersion>()
-                    .set(DocumentVersion::getStatus, DocumentVersionStatus.BUILD_FAILED)
-                    .eq(DocumentVersion::getVersionId, building.getVersionId())
-                    .eq(DocumentVersion::getStatus, DocumentVersionStatus.BUILDING));
+            failVersion(building.getVersionId());
         }
         // 之后由人工重新索引，属于一次全新的尝试，不应背着旧的中断次数。
         kbTaskMapper.update(null, new LambdaUpdateWrapper<KbTask>()

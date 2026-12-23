@@ -64,7 +64,19 @@
 ### 2.3 报告指标
 
 run 级 `answer_metrics` 包含：五个评分均值、`refusal_accuracy`、`evaluated_cases`、
-`judge_failed_cases`、`latency_p95_ms`。case 明细持久化生成答案、生成耗时、各维评分、答/拒结果和 Judge 原因。
+`judge_failed_cases`、`latency_p95_ms`，以及拆开统计的拒答指标：
+
+- `correct_refusal_rate`：应拒答的题中正确拒答的比例；
+- `false_refusal_rate`：可回答的题中被误拒的比例；
+- `refusal_cases`：参与统计的应拒答题数。
+
+两个比例在没有对应题目时为 null。只看 `refusal_accuracy` 会被占多数的可回答题掩盖：一个从不拒答的配置也能得高分。
+2026-12-23 之前的 run 没有这三个字段，消费方应显示为空而不是 0。门禁阈值仍只使用 `refusal_accuracy`。
+
+同一天起，没有标准证据的题不再计入检索指标与检索门禁的有效题数：它们无论召回什么都不可能命中，只会按拒答题的占比压低分数。
+**修正前后的检索分数不能直接比较**，需要用同一版本重跑基线。
+
+case 明细持久化生成答案、生成耗时、各维评分、答/拒结果和 Judge 原因。
 
 ## 3. 发布门禁
 

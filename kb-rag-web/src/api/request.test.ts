@@ -4,7 +4,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiResult } from './types';
 
 const mocks = vi.hoisted(() => ({
-  clearToken: vi.fn(),
+  expireSession: vi.fn(),
   messageError: vi.fn(),
 }));
 
@@ -13,7 +13,8 @@ vi.mock('antd', () => ({
 }));
 
 vi.mock('./authStorage', () => ({
-  clearToken: mocks.clearToken,
+  SESSION_HEADER: 'satoken',
+  expireSession: mocks.expireSession,
   getToken: vi.fn(() => null),
 }));
 
@@ -22,7 +23,7 @@ import client, { apiPost } from './request';
 const originalAdapter = client.defaults.adapter;
 
 beforeEach(() => {
-  mocks.clearToken.mockReset();
+  mocks.expireSession.mockReset();
   mocks.messageError.mockReset();
 });
 
@@ -61,7 +62,7 @@ describe('request error presentation', () => {
     expect(mocks.messageError).toHaveBeenCalledWith(
       'invalid username or password (request_id: req-login-1)',
     );
-    expect(mocks.clearToken).not.toHaveBeenCalled();
+    expect(mocks.expireSession).not.toHaveBeenCalled();
     expect(window.location.pathname).toBe('/login');
   });
 });

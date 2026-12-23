@@ -102,7 +102,7 @@ public class DocumentVersionController {
     @GetMapping("/annotations/pending-review")
     @RequiresPermission({PermissionCodes.DOC_REVIEW, PermissionCodes.DOC_WRITE})
     public Result<List<PendingAnnotationResponse>> pendingReview(@PathVariable String docId) {
-        kbResourceGuard.requireDocumentAccess(docId);
+        kbResourceGuard.requireDocumentContentAccess(docId);
         return Result.success(annotationMigrationService.pendingReview(docId).stream()
                 .map(PendingAnnotationResponse::from).toList());
     }

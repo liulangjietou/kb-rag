@@ -1355,3 +1355,9 @@ main pre,
     margin-inline: 0;
   }
 }
+
+.page-loading {
+  display: flex;
+  justify-content: center;
+  padding: 96px 0;
+}

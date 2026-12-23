@@ -182,6 +182,23 @@ public class KbResourceGuard {
     }
 
     /**
+     * Asserts the caller may read or rewrite the content of a chunk: the document level ACL applies to
+     * the passages of a restricted document exactly as it does to the document itself.
+     *
+     * @param chunkId chunk business id
+     */
+    public void requireChunkContentAccess(String chunkId) {
+        Chunk chunk = chunkMapper.selectOne(new LambdaQueryWrapper<Chunk>()
+                .select(Chunk::getDocId)
+                .eq(Chunk::getChunkId, chunkId)
+                .last("limit 1"));
+        if (chunk == null) {
+            throw BizException.notFound("chunk not found: " + chunkId);
+        }
+        requireDocumentContentAccess(chunk.getDocId());
+    }
+
+    /**
      * Asserts the caller may act on an annotation.
      *
      * @param annotationId annotation business id

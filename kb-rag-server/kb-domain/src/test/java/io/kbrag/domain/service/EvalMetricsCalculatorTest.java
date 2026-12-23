@@ -74,6 +74,18 @@ class EvalMetricsCalculatorTest {
     }
 
     @Test
+    void shouldNotLetRefusalCasesLowerTheRetrievalScore() {
+        CaseJudgment answered = new CaseJudgment(true, 1, 1, 1, List.of(true), 1);
+        // 没有标准证据的拒答题：召回什么都不算命中。
+        CaseJudgment refusal = new CaseJudgment(false, null, 0, 0, List.of(false), 0);
+
+        EvalMetricsAtK withRefusals = calculator.aggregate(List.of(answered, refusal, refusal, refusal), 1);
+
+        assertEquals(calculator.aggregate(List.of(answered), 1), withRefusals);
+        assertEquals(1.0d, withRefusals.hitRate(), DELTA);
+    }
+
+    @Test
     void shouldReturnTheZeroMetricsForAnEmptyGroup() {
         EvalMetricsAtK metrics = calculator.aggregate(List.of(), 5);
 

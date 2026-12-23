@@ -1148,7 +1148,9 @@ class RetrievalServiceTest {
     @Test
     void shouldReturnTheWholeParentWhenADisabledChildLostItsOffset() {
         givenTwoLevelBase(false);
-        givenParentChildRecall(disabledChild("ck_off", null, null));
+        Chunk edited = disabledChild("ck_off", null, null);
+        edited.setContent("改写后的正文");
+        givenParentChildRecall(edited);
 
         SearchOutcome outcome = retrievalService.search(KB_ID, command().build());
 
@@ -1158,6 +1160,18 @@ class RetrievalServiceTest {
         assertEquals(PARENT_TEXT, node.getContent());
         assertFalse(node.getMetadata().containsKey("redacted_child_count"));
         assertEquals(List.of("ck_off"), node.getMetadata().get("disabled_child_ids"));
+    }
+
+    @Test
+    void shouldStillCutADisabledChildCopiedWithoutItsOffsetWhenItsTextIsUniqueInTheParent() {
+        givenTwoLevelBase(false);
+        givenParentChildRecall(disabledChild("ck_off", null, null));
+
+        RetrievalNodeView node = retrievalService.search(KB_ID, command().build()).getNodes().get(0);
+
+        // 早期的分片复用漏掉了坐标，这些行还在库里；不处理的话，已禁用的内容会一直出现在父段里。
+        assertEquals("甲乙" + ParentTextRedactor.REDACTION_MARK + "己庚辛", node.getContent());
+        assertEquals(1, node.getMetadata().get("redacted_child_count"));
     }
 
     @Test
