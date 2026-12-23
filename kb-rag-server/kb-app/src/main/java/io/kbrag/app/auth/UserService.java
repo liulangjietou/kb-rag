@@ -66,6 +66,7 @@ public class UserService {
     private final ConsoleSessionService consoleSessionService;
     private final PrincipalResolver principalResolver;
     private final KbProperties properties;
+    private final RoleGrantGuard roleGrantGuard;
 
     /**
      * Lists accounts, newest first.
@@ -301,6 +302,7 @@ public class UserService {
     public void updateStatus(String userId, UserStatus status) {
         AdminUser user = requireUser(userId);
         requireNotSelf(user, "you cannot disable your own account");
+        roleGrantGuard.requireNotOutranked(userId);
         user.setStatus(status);
         updateUserOrFail(user);
         principalResolver.evict(user.getUsername());
@@ -321,6 +323,7 @@ public class UserService {
     @Transactional(rollbackFor = Exception.class)
     public void resetPassword(String userId, String newPassword) {
         AdminUser user = requireUser(userId);
+        roleGrantGuard.requireNotOutranked(userId);
         if (user.directoryAccount()) {
             throw BizException.invalidParam(
                     "password of a single sign on account is managed by the directory");
@@ -342,6 +345,7 @@ public class UserService {
     @Transactional(rollbackFor = Exception.class)
     public void assignRoles(String userId, List<String> roleIds) {
         AdminUser user = requireUser(userId);
+        roleGrantGuard.requireNotOutranked(userId);
         replaceRoles(user, roleIds);
         principalResolver.evict(user.getUsername());
         log.info("user roles replaced, userId={}, roles={}", userId, roleIds == null ? 0 : roleIds.size());
@@ -362,6 +366,7 @@ public class UserService {
     public void moveTenant(String userId, String tenantId) {
         AdminUser user = requireUser(userId);
         requireNotSelf(user, "you cannot move your own account");
+        roleGrantGuard.requireNotOutranked(userId);
         Tenant tenant = requireEnabledTenant(tenantId);
         if (tenant.getTenantId().equals(user.getTenantId())) {
             throw BizException.invalidParam("account already belongs to that tenant");
@@ -385,6 +390,7 @@ public class UserService {
     public void delete(String userId) {
         AdminUser user = requireUser(userId);
         requireNotSelf(user, "you cannot delete your own account");
+        roleGrantGuard.requireNotOutranked(userId);
         userRoleMapper.deleteByUserId(userId);
         adminUserMapper.deleteById(user.getId());
         consoleSessionService.revokeAll(user.getUsername());
@@ -455,6 +461,7 @@ public class UserService {
     }
 
     private void replaceRoles(AdminUser user, List<String> roleIds) {
+        roleGrantGuard.requireAssignable(user.getUserId(), roleIds);
         userRoleMapper.deleteByUserId(user.getUserId());
         if (roleIds == null || roleIds.isEmpty()) {
             return;

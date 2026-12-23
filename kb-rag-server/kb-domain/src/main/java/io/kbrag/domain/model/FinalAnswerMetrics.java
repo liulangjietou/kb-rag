@@ -15,6 +15,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * @param evaluatedCases       cases with a valid final-answer judgment
  * @param judgeFailedCases     answer cases whose judge call did not yield a valid judgment
  * @param latencyP95Ms         generation latency 95th percentile in milliseconds
+ * @param correctRefusalRate   应拒答的题中正确拒答的比例，没有这类题时为 {@code null}
+ * @param falseRefusalRate     可回答的题中被误拒的比例，没有这类题时为 {@code null}
+ * @param refusalCases         参与统计的应拒答题数
  *
  * @author owlzhangfq@gmail.com
  */
@@ -28,5 +31,8 @@ public record FinalAnswerMetrics(
         @JsonProperty("refusal_accuracy") double refusalAccuracy,
         @JsonProperty("evaluated_cases") int evaluatedCases,
         @JsonProperty("judge_failed_cases") int judgeFailedCases,
-        @JsonProperty("latency_p95_ms") int latencyP95Ms) {
+        @JsonProperty("latency_p95_ms") int latencyP95Ms,
+        @JsonProperty("correct_refusal_rate") Double correctRefusalRate,
+        @JsonProperty("false_refusal_rate") Double falseRefusalRate,
+        @JsonProperty("refusal_cases") int refusalCases) {
 }

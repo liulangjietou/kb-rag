@@ -14,6 +14,7 @@ package io.kbrag.domain.model;
  * @param generationLatencyMs  generation wall time
  * @param judgeRequested       whether this case required a final-answer judgment
  * @param degraded             whether retrieval still carried a degradation after retries
+ * @param expectedRefusal      该题的正确行为是否为拒答
  *
  * @author owlzhangfq@gmail.com
  */
@@ -28,7 +29,8 @@ public record FinalAnswerCaseOutcome(
         Boolean refusalCorrect,
         Integer generationLatencyMs,
         boolean judgeRequested,
-        boolean degraded) {
+        boolean degraded,
+        boolean expectedRefusal) {
 
     /**
      * Tells whether this case produced a complete structured judgment.

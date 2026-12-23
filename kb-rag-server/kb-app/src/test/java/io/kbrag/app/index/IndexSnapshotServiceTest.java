@@ -1,5 +1,6 @@
 package io.kbrag.app.index;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import io.kbrag.app.support.MybatisLambdaCache;
 import io.kbrag.domain.entity.IndexRegistry;
 import io.kbrag.domain.entity.KnowledgeBase;
@@ -14,17 +15,22 @@ import io.kbrag.domain.service.IndexNaming;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.springframework.dao.DuplicateKeyException;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -115,7 +121,8 @@ class IndexSnapshotServiceTest {
         verify(indexRegistryMapper).insert(inserted.capture());
         IndexRegistry row = inserted.getValue();
         assertEquals("kb_alpha_none_s1", row.getPhysicalIndexName());
-        assertEquals(IndexRegistryStatus.ACTIVE, row.getStatus());
+        // 复制完成后才由后续更新置为 ACTIVE。
+        assertEquals(IndexRegistryStatus.BUILDING, row.getStatus());
         assertEquals("s1", row.getSnapshotVersion());
         // The alias name is documentation of the family the snapshot descends from; is_current says the alias
         // does not point here, which is the whole reason the live index keeps serving.
@@ -126,7 +133,7 @@ class IndexSnapshotServiceTest {
     }
 
     @Test
-    void shouldStopAtTheFirstFailingEngineAndLeaveTheCleanupToTheCaller() {
+    void shouldDropEverythingThisCallBuiltWhenTheSecondEngineFails() {
         givenFullMode();
         when(indexRegistryMapper.selectList(any())).thenReturn(List.of());
         doThrow(new IllegalStateException("qdrant down"))
@@ -134,10 +141,72 @@ class IndexSnapshotServiceTest {
 
         assertThrows(IllegalStateException.class, () -> service.snapshot(KB_ID));
 
-        // The full text snapshot was created and is deliberately not dropped here: the release spans several
-        // knowledge bases and undoes all of them together.
-        verify(fulltextStore).snapshotIndex(LIVE_BM25_INDEX, "kb_alpha_bm25_s1");
+        verify(fulltextStore).dropIndex("kb_alpha_bm25_s1");
+        // 失败的那个可能已经建出集合、只复制了一部分，同样要删。
+        verify(vectorStore).dropIndex("kb_alpha_tev4_s1");
+    }
+
+    @Test
+    void shouldRegisterBeforeCopyingSoACrashLeavesATrace() {
+        givenLiteMode();
+        when(indexRegistryMapper.selectList(any())).thenReturn(List.of(liveRow()));
+
+        service.snapshot(KB_ID);
+
+        InOrder order = inOrder(indexRegistryMapper, fulltextStore);
+        order.verify(indexRegistryMapper).insert(any(IndexRegistry.class));
+        order.verify(fulltextStore).snapshotIndex(LIVE_ES_INDEX, "kb_alpha_none_s1");
+        order.verify(indexRegistryMapper).update(eq(null), any());
+    }
+
+    @Test
+    void shouldNotTouchASnapshotAnotherReleaseAlreadyClaimed() {
+        givenLiteMode();
+        when(indexRegistryMapper.selectList(any())).thenReturn(List.of(liveRow()));
+        when(indexRegistryMapper.insert(any(IndexRegistry.class)))
+                .thenThrow(new DuplicateKeyException("uk_physical_index_name"));
+
+        assertThrows(DuplicateKeyException.class, () -> service.snapshot(KB_ID));
+
+        // 名字属于另一个正在进行的发布，删掉它会毁掉对方的正式版。
+        verify(fulltextStore, never()).snapshotIndex(anyString(), anyString());
         verify(fulltextStore, never()).dropIndex(anyString());
+    }
+
+    @Test
+    void shouldKeepTheCleanupMarkWhenTheEngineRefusesTheDrop() {
+        doThrow(new IllegalStateException("es down")).when(fulltextStore).dropIndex(anyString());
+
+        service.drop(List.of(new AppIndexSnapshot(KB_ID, VectorEngine.ES.code(), "kb_alpha_bm25_s1"),
+                new AppIndexSnapshot(KB_ID, VectorEngine.QDRANT.code(), "kb_alpha_tev4_s1")));
+
+        // 删除失败的也已经标记，之后的定时重试才找得到它。
+        verify(indexRegistryMapper, times(2)).update(eq(null), any());
+        verify(vectorStore).dropIndex("kb_alpha_tev4_s1");
+    }
+
+    @Test
+    void shouldRetryLeftoversAndSkipTheOnesAlreadyGone() {
+        IndexRegistry pending = snapshotRow("kb_alpha_bm25_s1", "s1", VectorEngine.ES);
+        pending.setStatus(IndexRegistryStatus.PENDING_CLEANUP);
+        IndexRegistry abandoned = snapshotRow("kb_alpha_tev4_s2", "s2", VectorEngine.QDRANT);
+        abandoned.setStatus(IndexRegistryStatus.BUILDING);
+        IndexRegistry cleaned = snapshotRow("kb_alpha_bm25_s0", "s0", VectorEngine.ES);
+        cleaned.setStatus(IndexRegistryStatus.PENDING_CLEANUP);
+        when(indexRegistryMapper.selectList(any())).thenReturn(List.of(pending, abandoned, cleaned));
+        when(fulltextStore.indexExists("kb_alpha_bm25_s1")).thenReturn(true);
+        when(vectorStore.indexExists("kb_alpha_tev4_s2")).thenReturn(true);
+
+        assertEquals(2, service.retryUnfinishedCleanup());
+
+        verify(fulltextStore).dropIndex("kb_alpha_bm25_s1");
+        verify(vectorStore).dropIndex("kb_alpha_tev4_s2");
+        verify(fulltextStore, never()).dropIndex("kb_alpha_bm25_s0");
+        // 正在使用和正在构建的快照不能被选中。
+        ArgumentCaptor<LambdaQueryWrapper<IndexRegistry>> query = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(indexRegistryMapper).selectList(query.capture());
+        assertTrue(query.getValue().getSqlSegment().contains("updated_at <"));
+        assertFalse(query.getValue().getParamNameValuePairs().containsValue(IndexRegistryStatus.ACTIVE));
     }
 
     @Test
@@ -213,7 +282,7 @@ class IndexSnapshotServiceTest {
     private void givenLiteMode() {
         when(indexAliasManager.resolveTargets(KB_ID)).thenReturn(List.of(
                 new IndexTarget(VectorEngine.ES, LIVE_ES_INDEX, ES_ALIAS, "none", false, 0)));
-        when(indexRegistryMapper.selectOne(any())).thenReturn(null, liveRow());
+        when(indexRegistryMapper.selectOne(any())).thenReturn(liveRow());
     }
 
     private void givenFullMode() {

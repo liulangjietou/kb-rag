@@ -33,7 +33,8 @@ import java.util.Map;
  * production traffic out of that very snapshot, and it is not counted against the window either - the window
  * measures how far back a rollback can reach, so counting the current release would silently shorten it by one.
  *
- * <p><b>The order of the three steps matters.</b> Indices go first, the registry row second, the columns last.
+ * <p><b>The order of the three steps matters.</b> The registry mark goes first, the indices second, the columns
+ * last.
  * Clearing the columns first would release the archiving pin while the snapshot still exists, opening a window
  * in which the document version retention could archive chunks a live snapshot still points at - the exact
  * corruption the pin exists to prevent.
@@ -64,6 +65,14 @@ public class AppSnapshotRetentionService {
             }
         } catch (Exception e) {
             log.error("application snapshot retention pass failed, errorCode={}", ErrorCode.INTERNAL_ERROR, e);
+        }
+        try {
+            int dropped = indexSnapshotService.retryUnfinishedCleanup();
+            if (dropped > 0) {
+                log.info("leftover snapshot indexes dropped, count={}", dropped);
+            }
+        } catch (Exception e) {
+            log.error("leftover snapshot cleanup failed, errorCode={}", ErrorCode.INTERNAL_ERROR, e);
         }
     }
 

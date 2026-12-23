@@ -1,6 +1,7 @@
 package io.kbrag.api.aspect;
 
 import io.kbrag.api.annotation.AuditedOperation;
+import io.kbrag.api.security.ClientIpResolver;
 import io.kbrag.app.audit.OperationAuditService;
 import io.kbrag.common.context.RequestIdHolder;
 import io.kbrag.domain.context.UserContextHolder;
@@ -13,6 +14,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import java.lang.reflect.Method;
 import java.util.Set;
 
@@ -51,7 +55,7 @@ class OperationAuditAspectTest {
     @BeforeEach
     void setUp() {
         operationAuditService = mock(OperationAuditService.class);
-        aspect = new OperationAuditAspect(operationAuditService);
+        aspect = new OperationAuditAspect(operationAuditService, new ClientIpResolver("127.0.0.1/32"));
         UserContextHolder.set(new UserPrincipal("usr_1", TENANT_ID, USERNAME, "Alice", null,
                 Set.of(), Set.of(), Set.of(), false, Set.of()));
         RequestIdHolder.set(REQUEST_ID);
@@ -61,6 +65,21 @@ class OperationAuditAspectTest {
     void clearThreadLocals() {
         UserContextHolder.clear();
         RequestIdHolder.clear();
+    }
+
+    @Test
+    void shouldNotTrustAForwardedAddressFromADirectCaller() throws Throwable {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setRemoteAddr("203.0.113.9");
+        request.addHeader("X-Forwarded-For", "10.0.0.1");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        try {
+            aspect.around(invocation("remove", new Object[]{KB_ID}, "ok"), audited("remove"));
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+
+        assertEquals("203.0.113.9", recordedRow().getClientIp());
     }
 
     @Test

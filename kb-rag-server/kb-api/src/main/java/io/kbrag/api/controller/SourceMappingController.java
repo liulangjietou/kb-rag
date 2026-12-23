@@ -1,5 +1,6 @@
 package io.kbrag.api.controller;
 
+import io.kbrag.api.annotation.AuditedOperation;
 import io.kbrag.api.annotation.RequiresPermission;
 import io.kbrag.api.dto.SourceMappingCopyRequest;
 import io.kbrag.api.dto.SourceMappingRequest;
@@ -61,6 +62,8 @@ public class SourceMappingController {
      */
     @PostMapping
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "SOURCE", action = "CREATE", targetType = "SOURCE_MAPPING",
+            targetId = "#result.data.mappingId")
     public Result<SourceMappingResponse> create(@Valid @RequestBody SourceMappingRequest request) {
         return Result.success(SourceMappingResponse.from(sourceMappingService.create(
                 request.name(), request.resolvedType(), request.profileYaml())));
@@ -75,6 +78,7 @@ public class SourceMappingController {
      */
     @PutMapping("/{mappingId}")
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "SOURCE", action = "UPDATE", targetType = "SOURCE_MAPPING", targetId = "#mappingId")
     public Result<SourceMappingResponse> update(@PathVariable String mappingId,
                                                 @Valid @RequestBody SourceMappingRequest request) {
         return Result.success(SourceMappingResponse.from(sourceMappingService.update(
@@ -94,6 +98,8 @@ public class SourceMappingController {
      */
     @PostMapping("/{mappingId}/copy")
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "SOURCE", action = "COPY", targetType = "SOURCE_MAPPING",
+            targetId = "#result.data.mappingId")
     public Result<SourceMappingResponse> copy(
             @PathVariable String mappingId,
             @RequestBody(required = false) SourceMappingCopyRequest request) {
@@ -109,6 +115,7 @@ public class SourceMappingController {
      */
     @DeleteMapping("/{mappingId}")
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "SOURCE", action = "DELETE", targetType = "SOURCE_MAPPING", targetId = "#mappingId")
     public Result<Void> delete(@PathVariable String mappingId) {
         sourceMappingService.delete(mappingId);
         return Result.success(null);

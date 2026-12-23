@@ -42,4 +42,15 @@ public record CaseJudgment(
     public double recallFraction() {
         return evidenceTotalCount == 0 ? 0.0d : (double) evidenceHitCount / evidenceTotalCount;
     }
+
+    /**
+     * 是否参与检索指标。
+     *
+     * <p>没有标准证据的题用来考察拒答，无论召回什么都不可能命中，计入检索指标只会按拒答题的占比压低分数。
+     *
+     * @return {@code true} 表示该题声明了至少一条证据
+     */
+    public boolean hasEvidence() {
+        return evidenceTotalCount > 0;
+    }
 }

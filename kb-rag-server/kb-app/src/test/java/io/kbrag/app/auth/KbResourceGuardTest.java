@@ -347,6 +347,25 @@ class KbResourceGuardTest {
     }
 
     @Test
+    void shouldApplyTheDocumentGrantToTheContentOfItsChunks() {
+        givenDocument(DocVisibility.RESTRICTED);
+        givenBase();
+        Chunk chunk = new Chunk();
+        chunk.setChunkId(CHUNK_ID);
+        chunk.setDocId(DOC_ID);
+        chunk.setKbId(KB_ID);
+        when(chunkMapper.selectOne(any())).thenReturn(chunk);
+        when(docAclMapper.selectList(any())).thenReturn(List.of(grant(GRANTED_ROLE)));
+
+        bindCaller(Set.of(KB_ID), Set.of("role_other"), Set.of(PermissionCodes.DOC_WRITE), false);
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(BizException.class,
+                () -> guard.requireChunkContentAccess(CHUNK_ID)).getErrorCode());
+
+        bindCaller(Set.of(KB_ID), Set.of(GRANTED_ROLE), Set.of(PermissionCodes.DOC_WRITE), false);
+        assertDoesNotThrow(() -> guard.requireChunkContentAccess(CHUNK_ID));
+    }
+
+    @Test
     void shouldReportAMissingDocumentAsNotFound() {
         when(documentMapper.selectOne(any())).thenReturn(null);
         bindCaller(Set.of(KB_ID), Set.of(), Set.of(), false);

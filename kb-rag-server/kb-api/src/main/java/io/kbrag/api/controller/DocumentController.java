@@ -250,7 +250,7 @@ public class DocumentController {
     @AuditedOperation(module = "DOCUMENT", action = "REPARSE", targetType = "DOCUMENT", targetId = "#docId")
     public Result<DocumentPreviewResponse> reparse(@PathVariable String docId,
                                                   @RequestBody(required = false) ReparseRequest request) {
-        kbResourceGuard.requireDocumentAccess(docId);
+        kbResourceGuard.requireDocumentContentAccess(docId);
         return Result.success(DocumentPreviewResponse.from(documentPreviewService.reparse(docId,
                 request == null ? null : request.cleanRules())));
     }

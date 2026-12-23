@@ -74,6 +74,21 @@ class UpdateIndexConfigRequestTest {
     }
 
     @Test
+    void shouldResetTheSeparatorOnAnEmptyValueAndKeepItWhenAbsent() {
+        KbIndexConfig current = new KbIndexConfig();
+        current.setSplitSeparator("---");
+        String base = "\"split_strategy\":\"separator\",\"chunk_max_tokens\":600,\"chunk_overlap\":100";
+
+        KbIndexConfig cleared = JsonUtil.parse("{" + base + ",\"split_separator\":\"\"}",
+                UpdateIndexConfigRequest.class).toIndexConfig(current);
+        KbIndexConfig untouched = JsonUtil.parse("{" + base + "}",
+                UpdateIndexConfigRequest.class).toIndexConfig(current);
+
+        assertEquals("", cleared.getSplitSeparator());
+        assertEquals("---", untouched.getSplitSeparator());
+    }
+
+    @Test
     void shouldSetTheMultimodalSwitchFromThePayload() {
         KbIndexConfig config = multimodalRequest(true).toIndexConfig(new KbIndexConfig());
 

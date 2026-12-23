@@ -54,6 +54,7 @@ public class RoleService {
     private final BizIdGenerator idGenerator;
     private final PrincipalResolver principalResolver;
     private final RoleAppScopeService appScopeService;
+    private final RoleGrantGuard roleGrantGuard;
 
     /**
      * Lists every role, built in ones first.
@@ -136,6 +137,7 @@ public class RoleService {
         if (findByCode(roleCode) != null) {
             throw BizException.invalidParam("role code already taken: " + roleCode);
         }
+        roleGrantGuard.requireCreatable(permissionCodes, kbScopeAll, kbIds);
         Role role = new Role();
         role.setRoleId(idGenerator.roleId());
         role.setTenantId(AccessGuard.currentUser().tenantId());
@@ -175,6 +177,7 @@ public class RoleService {
                        List<String> kbIds, List<String> permissionCodes,
                        Boolean appScopeAll, List<String> appIds) {
         Role role = requireRole(roleId);
+        roleGrantGuard.requireUpdatable(role, permissionCodes, kbScopeAll, kbIds);
         if (name != null && !name.isBlank()) {
             role.setName(name);
         }

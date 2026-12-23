@@ -138,9 +138,10 @@ class RetrievalIndexContextResolverTest {
     }
 
     @Test
-    void shouldFallBackWhenTheFrozenVisibilitySetIsEmptyForTheBase() {
-        // Half a binding is no binding: a snapshot index with no frozen versions would recall nothing, so the
-        // call is served live rather than emptily.
+    void shouldStayEmptyWhenTheReleaseFrozeABaseWithoutAnyDocument() {
+        when(fulltextStore.indexExists(SNAPSHOT_ES)).thenReturn(true);
+        when(vectorStore.indexExists(SNAPSHOT_VECTOR)).thenReturn(true);
+
         RetrievalIndexContextResolver.IndexContext context = resolver.resolve(KB_ID,
                 RetrievalCommand.builder()
                         .query("q")
@@ -148,9 +149,26 @@ class RetrievalIndexContextResolverTest {
                         .visibleVersionIdsOverride(Map.of(KB_ID, List.of()))
                         .build());
 
-        assertEquals(ES_ALIAS, context.fulltextIndex());
-        assertFalse(context.snapshotBound());
+        // 发布之后才加进来的文档没有经过门禁，正式版不能检索到它们。
+        assertEquals(List.of(), context.visibleVersionIds());
+        assertEquals(SNAPSHOT_ES, context.fulltextIndex());
+        assertTrue(context.snapshotBound());
         assertFalse(context.snapshotDegraded());
+        verify(activeVersionResolver, never()).activeVersionIds(anyString());
+    }
+
+    @Test
+    void shouldReadTheLiveAliasWhenTheBaseHasNoFrozenVisibilityAtAll() {
+        RetrievalIndexContextResolver.IndexContext context = resolver.resolve(KB_ID,
+                RetrievalCommand.builder()
+                        .query("q")
+                        .indexOverride(Map.of(KB_ID, new RetrievalIndexOverride(SNAPSHOT_ES, SNAPSHOT_VECTOR)))
+                        .visibleVersionIdsOverride(Map.of())
+                        .build());
+
+        assertEquals(ES_ALIAS, context.fulltextIndex());
+        assertEquals(List.of(ACTIVE_VERSION), context.visibleVersionIds());
+        assertFalse(context.snapshotBound());
     }
 
     private RetrievalCommand snapshotBoundCommand() {

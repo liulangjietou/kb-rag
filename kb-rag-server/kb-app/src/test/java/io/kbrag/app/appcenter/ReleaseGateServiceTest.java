@@ -34,6 +34,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 
 import java.util.ArrayList;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -478,6 +479,40 @@ class ReleaseGateServiceTest {
                 eq(GateVerdict.LOG_ONLY), eq(GateReason.RUN_FAILED), anyString(), eq(null));
         verify(evalRunService, never()).submit(anyString(), anyInt(), anyList(), anyBoolean());
         verify(appVersionService, never()).promote(anyString(), anyBoolean(), any(), any());
+    }
+
+    @Test
+    void shouldMakeAVersionRetryableAfterTheProcessDiedDuringItsGate() {
+        AppVersion version = versionOf(AppVersionStatus.GATING, DATASET_ID);
+        when(appVersionService.require(VERSION_ID)).thenReturn(version);
+        when(appVersionService.gatingSince(any())).thenReturn(List.of(VERSION_ID));
+
+        // 重启后的新进程没有这条门禁的登记。
+        assertEquals(1, service.closeInterruptedGates());
+
+        verify(appVersionService).recordGate(eq(version), eq(AppVersionStatus.GATE_LOG_ONLY),
+                eq(GateVerdict.LOG_ONLY), eq(GateReason.RUN_FAILED), anyString(), eq(null));
+        verify(appVersionService, never()).promote(anyString(), anyBoolean(), any(), any());
+        // 时限必须长于门禁自己的超时，否则正常的长评测会被当成中断。
+        ArgumentCaptor<LocalDateTime> startedBefore = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(appVersionService).gatingSince(startedBefore.capture());
+        assertTrue(startedBefore.getValue().isBefore(LocalDateTime.now()
+                .minusNanos(properties.getGate().getRunTimeoutMs() * 1_000_000L)));
+    }
+
+    @Test
+    void shouldNotCloseAGateThisProcessStillHolds() {
+        AppVersion version = versionOf(AppVersionStatus.TESTING, DATASET_ID);
+        when(appVersionService.require(VERSION_ID)).thenReturn(version);
+        when(appVersionService.gatingSince(any())).thenReturn(List.of(VERSION_ID));
+        List<Runnable> queued = new ArrayList<>();
+        ReleaseGateService queueing = newService(queued::add);
+        queueing.release(VERSION_ID, false, "admin");
+
+        assertEquals(0, queueing.closeInterruptedGates());
+
+        verify(appVersionService, never()).recordGate(any(), any(), any(), any(), any(), any());
+        assertEquals(1, queued.size());
     }
 
     /**

@@ -1,5 +1,6 @@
 package io.kbrag.api.controller;
 
+import io.kbrag.api.annotation.AuditedOperation;
 import io.kbrag.api.annotation.RequiresPermission;
 import io.kbrag.api.dto.PageResponse;
 import io.kbrag.api.dto.RegisterWebSourceRequest;
@@ -53,6 +54,8 @@ public class WebSourceController {
      */
     @PostMapping("/api/v1/kb/{kbId}/web-sources")
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "SOURCE", action = "CREATE", targetType = "WEB_SOURCE",
+            targetId = "#result.data.sourceId")
     public Result<WebSourceResponse> register(@PathVariable String kbId,
                                               @Valid @RequestBody RegisterWebSourceRequest request) {
         boolean syncEnabled = request.syncEnabled() == null || request.syncEnabled();
@@ -89,6 +92,7 @@ public class WebSourceController {
      */
     @PostMapping("/api/v1/web-sources/{sourceId}/sync")
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "SOURCE", action = "SYNC", targetType = "WEB_SOURCE", targetId = "#sourceId")
     public Result<WebSourceResponse> sync(@PathVariable String sourceId) {
         return Result.success(WebSourceResponse.from(webSourceService.syncNow(sourceId)));
     }
@@ -103,6 +107,7 @@ public class WebSourceController {
      */
     @PutMapping("/api/v1/web-sources/{sourceId}")
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "SOURCE", action = "UPDATE", targetType = "WEB_SOURCE", targetId = "#sourceId")
     public Result<WebSourceResponse> update(@PathVariable String sourceId,
                                             @Valid @RequestBody UpdateWebSourceRequest request) {
         return Result.success(WebSourceResponse.from(
@@ -117,6 +122,7 @@ public class WebSourceController {
      */
     @DeleteMapping("/api/v1/web-sources/{sourceId}")
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "SOURCE", action = "DELETE", targetType = "WEB_SOURCE", targetId = "#sourceId")
     public Result<Void> remove(@PathVariable String sourceId) {
         webSourceService.remove(sourceId);
         return Result.success(null);

@@ -1,5 +1,6 @@
 package io.kbrag.api.controller;
 
+import io.kbrag.api.annotation.AuditedOperation;
 import io.kbrag.api.annotation.RequiresPermission;
 import io.kbrag.api.dto.PageResponse;
 import io.kbrag.api.dto.QualityIssueRecordResponse;
@@ -31,6 +32,8 @@ public class KnowledgeQualityIssueController {
 
     /** 从已有真实信号创建问题，重复来源复用已有记录。 */
     @PostMapping
+    @AuditedOperation(module = "QUALITY", action = "CREATE", targetType = "QUALITY_ISSUE",
+            targetId = "#result.data.issueId")
     public Result<QualityIssueResponse> create(@PathVariable String kbId, @Valid @RequestBody QualityIssueRequests.Create request) {
         return Result.success(QualityIssueResponse.from(service.create(kbId, request.sourceType(), request.sourceId()), true, false));
     }
@@ -61,6 +64,7 @@ public class KnowledgeQualityIssueController {
 
     /** 领取时使用界面读取的修订号。 */
     @PostMapping("/{issueId}/claim")
+    @AuditedOperation(module = "QUALITY", action = "CLAIM", targetType = "QUALITY_ISSUE", targetId = "#issueId")
     public Result<QualityIssueResponse> claim(@PathVariable String kbId, @PathVariable String issueId,
             @Valid @RequestBody QualityIssueRequests.Revision request) {
         return Result.success(QualityIssueResponse.from(service.claim(kbId, issueId, request.revision()), true, false));
@@ -68,6 +72,7 @@ public class KnowledgeQualityIssueController {
 
     /** 当前负责人释放。 */
     @PostMapping("/{issueId}/release")
+    @AuditedOperation(module = "QUALITY", action = "RELEASE", targetType = "QUALITY_ISSUE", targetId = "#issueId")
     public Result<QualityIssueResponse> release(@PathVariable String kbId, @PathVariable String issueId,
             @Valid @RequestBody QualityIssueRequests.Revision request) {
         return Result.success(QualityIssueResponse.from(service.release(kbId, issueId, request.revision()), true, false));
@@ -75,6 +80,7 @@ public class KnowledgeQualityIssueController {
 
     /** 追加处理说明。 */
     @PostMapping("/{issueId}/notes")
+    @AuditedOperation(module = "QUALITY", action = "ADD_NOTE", targetType = "QUALITY_ISSUE", targetId = "#issueId")
     public Result<QualityIssueResponse> note(@PathVariable String kbId, @PathVariable String issueId,
             @Valid @RequestBody QualityIssueRequests.Note request) {
         return Result.success(QualityIssueResponse.from(service.addNote(kbId, issueId, request.revision(), request.note().trim()), true, false));
@@ -82,6 +88,7 @@ public class KnowledgeQualityIssueController {
 
     /** 纠正操作额外要求评测读写和应用读取权限，由服务按 AND 关系检查。 */
     @PostMapping("/{issueId}/correction")
+    @AuditedOperation(module = "QUALITY", action = "CORRECT", targetType = "QUALITY_ISSUE", targetId = "#issueId")
     public Result<QualityIssueResponse> correct(@PathVariable String kbId, @PathVariable String issueId,
             @Valid @RequestBody QualityIssueRequests.Correction request) {
         return Result.success(QualityIssueResponse.from(service.correct(kbId, issueId, request.toCommand()), true, true));
@@ -89,6 +96,7 @@ public class KnowledgeQualityIssueController {
 
     /** 核验真实回归并记录人工确认。 */
     @PostMapping("/{issueId}/resolve")
+    @AuditedOperation(module = "QUALITY", action = "RESOLVE", targetType = "QUALITY_ISSUE", targetId = "#issueId")
     public Result<QualityIssueResponse> resolve(@PathVariable String kbId, @PathVariable String issueId,
             @Valid @RequestBody QualityIssueRequests.Resolve request) {
         return Result.success(QualityIssueResponse.from(service.resolve(kbId, issueId, request.revision(), request.runId(), request.note().trim()), true, false));
@@ -103,6 +111,7 @@ public class KnowledgeQualityIssueController {
 
     /** 再次出现时说明原因并重新打开。 */
     @PostMapping("/{issueId}/reopen")
+    @AuditedOperation(module = "QUALITY", action = "REOPEN", targetType = "QUALITY_ISSUE", targetId = "#issueId")
     public Result<QualityIssueResponse> reopen(@PathVariable String kbId, @PathVariable String issueId,
             @Valid @RequestBody QualityIssueRequests.Note request) {
         return Result.success(QualityIssueResponse.from(service.reopen(kbId, issueId, request.revision(), request.note().trim()), true, false));

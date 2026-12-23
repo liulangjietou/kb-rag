@@ -43,12 +43,10 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
 /**
  * Indexing pipeline: parse, describe images, clean, split, persist, index and activate.
@@ -92,6 +90,8 @@ public class IndexPipelineService {
     private static final int PROGRESS_INDEXED = 90;
     private static final int NOT_STALE = 0;
     private static final int DELETE_BATCH_SIZE = 500;
+    private static final String EMPTY_RESULT_REASON =
+            "未产出可检索的正文：解析或清洗后内容为空，请检查原文件、图片识别配置和清洗规则；原有内容保持不变";
 
     private final DocumentMapper documentMapper;
     private final DocumentVersionMapper documentVersionMapper;
@@ -131,7 +131,7 @@ public class IndexPipelineService {
      * @param reuse     artifacts the version may take over
      */
     public void submit(String versionId, DocumentVersionPlanner.Reuse reuse) {
-        taskDispatcher.dispatch(versionId, () -> execute(versionId, reuse));
+        dispatch(versionId, () -> execute(versionId, reuse));
     }
 
     /**
@@ -140,7 +140,7 @@ public class IndexPipelineService {
      * @param versionId document version business id
      */
     public void submitRestore(String versionId) {
-        taskDispatcher.dispatch(versionId, () -> restore(versionId));
+        dispatch(versionId, () -> restore(versionId));
     }
 
     /**
@@ -149,7 +149,7 @@ public class IndexPipelineService {
      * @param versionId document version business id
      */
     public void submitRebuild(String versionId) {
-        taskDispatcher.dispatch(versionId, () -> rebuild(versionId));
+        dispatch(versionId, () -> rebuild(versionId));
     }
 
     /**
@@ -158,7 +158,12 @@ public class IndexPipelineService {
      * @param versionId document version business id
      */
     public void submitConfirm(String versionId) {
-        taskDispatcher.dispatch(versionId, () -> confirm(versionId));
+        dispatch(versionId, () -> confirm(versionId));
+    }
+
+    /** 按文档排队：同一文档的两个版本并发构建时，先完成的新版本会被后完成的旧版本顶掉。 */
+    private void dispatch(String versionId, Runnable build) {
+        taskDispatcher.dispatch(requireVersion(versionId).getDocId(), versionId, build);
     }
 
     /**
@@ -249,6 +254,10 @@ public class IndexPipelineService {
      * @return preview that was stored
      */
     public ParsePreview reparse(String versionId, CleanRules override) {
+        if (taskDispatcher.isInFlight(versionId)) {
+            // 预览在请求线程里同步执行，与后台构建交错会互相覆盖版本的解析产物和处理状态。
+            throw BizException.invalidParam("文档正在处理中，请等待处理完成后再重新解析");
+        }
         DocumentVersion version = requireVersion(versionId);
         Document document = requireDocument(version.getDocId());
         KbTask task = taskLifecycle.start(versionId, TaskType.PARSE);
@@ -320,7 +329,7 @@ public class IndexPipelineService {
             updateProcessStatus(document, ProcessStatus.INDEXING, null);
 
             int newChunks = replaceGeneration(document, version, config, task,
-                    () -> split(document, version, staged, config, task));
+                    generation -> split(document, version, staged, config, task, generation));
 
             if (activate) {
                 activationHandler.activateAndFollowUp(document, version);
@@ -386,9 +395,9 @@ public class IndexPipelineService {
         version.setChunkFingerprint(fingerprintFactory.chunkFingerprint(config));
         version.setEmbeddingVersion(embeddingProvider.model());
         documentVersionMapper.updateById(version);
-        replaceGeneration(document, version, config, task, () -> {
+        replaceGeneration(document, version, config, task, generation -> {
             List<Chunk> copied = versionArtifactReuser.copyChunks(document, version, reuse.sourceVersionId(),
-                    embeddingProvider.isConfigured());
+                    embeddingProvider.isConfigured(), generation);
             taskLifecycle.progress(task, PROGRESS_CHUNKED);
             return copied;
         });
@@ -454,7 +463,6 @@ public class IndexPipelineService {
 
         version.setParseFingerprint(fingerprintFactory.parseFingerprint(configWithRules(config, rules),
                 visionProvider.model()));
-        documentVersionMapper.updateById(version);
         return new StagedContent(proxied, pageRanges, warnings, override);
     }
 
@@ -554,7 +562,7 @@ public class IndexPipelineService {
                              StagedContent staged, KbTask task) {
         updateProcessStatus(document, ProcessStatus.INDEXING, null);
         replaceGeneration(document, version, config, task,
-                () -> split(document, version, staged, config, task));
+                generation -> split(document, version, staged, config, task, generation));
         activationHandler.activateAndFollowUp(document, version);
         taskLifecycle.complete(task);
     }
@@ -701,19 +709,19 @@ public class IndexPipelineService {
      * @param staged   text to cut and the image placements inside it
      * @param config   knowledge base index configuration
      * @param task     running task
+     * @param generation 登记本次写入分片的清单
      * @return chunks that have to reach the engines, parents excluded
      */
     private List<Chunk> split(Document document, DocumentVersion version, StagedContent staged,
-                              KbIndexConfig config, KbTask task) {
+                              KbIndexConfig config, KbTask task, ChunkGeneration generation) {
         boolean embeddingConfigured = embeddingProvider.isConfigured();
         List<Chunk> indexable = chunkSplitter.split(new ChunkSplitter.SplitRequest(document, version,
                 staged.proxied(), staged.pageRanges(), config, embeddingConfigured,
                 imageAssetService.isStandaloneImage(document.getFileExt()),
-                usesPageStrategy(document, config)));
+                usesPageStrategy(document, config), generation));
 
         version.setChunkFingerprint(fingerprintFactory.chunkFingerprint(config));
         version.setEmbeddingVersion(embeddingProvider.model());
-        documentVersionMapper.updateById(version);
         taskLifecycle.progress(task, PROGRESS_CHUNKED);
         log.info("chunks persisted, docId={}, versionId={}, indexable={}, parentChild={}, embeddingConfigured={}",
                 document.getDocId(), version.getVersionId(), indexable.size(),
@@ -732,10 +740,6 @@ public class IndexPipelineService {
      */
     private void index(Document document, DocumentVersion version, List<Chunk> chunks,
                        KbIndexConfig config, KbTask task) {
-        if (CollectionUtils.isEmpty(chunks)) {
-            taskLifecycle.progress(task, PROGRESS_INDEXED);
-            return;
-        }
         chunkIndexWriter.write(document.getKbId(), chunks, chunkEmbedder.embed(chunks));
         multimodalIndexManager.index(document.getKbId(), version.getVersionId(), chunks, config);
         taskLifecycle.progress(task, PROGRESS_INDEXED);
@@ -747,35 +751,44 @@ public class IndexPipelineService {
      * <p>先写后删：重跑的往往是正在提供服务的版本，先删会让文档在整个嵌入期间搜不到，嵌入失败时更是直接
      * 清空。中途失败则撤回新写入的分片，否则两代分片会同时留在同一个版本里。
      *
+     * <p>新一代为空按失败处理：清洗规则删光正文、扫描件没有识别出文字都会走到这里，照常替换会让文档显示
+     * 已就绪却再也搜不到。要撤下内容应当使用禁用或删除。
+     *
+     * <p>版本的配置指纹在新一代写完之后才落库。提前写会让失败的重建看起来已经追平配置，文档从此不再被
+     * 列为待重建。
+     *
      * @param document document record
      * @param version  version being built
      * @param config   knowledge base index configuration
      * @param task     running task
-     * @param producer 产出并落库新一代分片
+     * @param producer 产出并落库新一代分片，写入的每一条都要登记到传入的清单
      * @return 新一代中进入索引的分片数
      */
     private int replaceGeneration(Document document, DocumentVersion version, KbIndexConfig config,
-                                  KbTask task, Supplier<List<Chunk>> producer) {
-        List<String> obsolete = chunkIdsOf(version.getVersionId());
+                                  KbTask task, Function<ChunkGeneration, List<Chunk>> producer) {
+        ChunkGeneration generation = new ChunkGeneration();
         List<Chunk> chunks;
         try {
-            chunks = producer.get();
+            chunks = producer.apply(generation);
+            if (CollectionUtils.isEmpty(chunks)) {
+                throw new BizException(ErrorCode.PARSE_FAILED, EMPTY_RESULT_REASON);
+            }
             index(document, version, chunks, config, task);
+            documentVersionMapper.updateById(version);
         } catch (RuntimeException e) {
-            withdrawIncompleteGeneration(document, version, obsolete, e);
+            withdrawIncompleteGeneration(document, version, generation, e);
             throw e;
         }
-        removeObsolete(document.getKbId(), version.getVersionId(), obsolete);
+        removeObsolete(document.getKbId(), version.getVersionId(), chunkIdsOf(version.getVersionId())
+                .stream().filter(chunkId -> !generation.contains(chunkId)).toList());
         return chunks.size();
     }
 
     /** 撤回失败时只记录日志，保证上抛的是导致索引失败的原始异常。 */
     private void withdrawIncompleteGeneration(Document document, DocumentVersion version,
-                                              List<String> previous, RuntimeException cause) {
+                                              ChunkGeneration generation, RuntimeException cause) {
         try {
-            Set<String> retained = new HashSet<>(previous);
-            removeObsolete(document.getKbId(), version.getVersionId(), chunkIdsOf(version.getVersionId())
-                    .stream().filter(chunkId -> !retained.contains(chunkId)).toList());
+            removeObsolete(document.getKbId(), version.getVersionId(), generation.chunkIds());
         } catch (RuntimeException e) {
             cause.addSuppressed(e);
             log.error("incomplete chunk generation could not be withdrawn, errorCode={}, versionId={}",
@@ -830,6 +843,9 @@ public class IndexPipelineService {
      * <p>An explicit update is used instead of {@code updateById} because a successful rerun has to
      * clear {@code fail_reason}, and the entity based update silently skips null values.
      *
+     * <p>不写 {@code current_version_id}：内存里的指针是任务开始时读到的，构建期间运维切换过版本的话，写回去
+     * 会把切换撤销。指针只由 {@link DocumentVersionActivator} 移动。
+     *
      * @param document   document record, kept in sync in memory
      * @param status     new processing state
      * @param failReason classified failure cause, {@code null} clears a previous one
@@ -840,7 +856,6 @@ public class IndexPipelineService {
         documentMapper.update(null, new LambdaUpdateWrapper<Document>()
                 .set(Document::getProcessStatus, status.name())
                 .set(Document::getFailReason, failReason)
-                .set(Document::getCurrentVersionId, document.getCurrentVersionId())
                 .eq(Document::getDocId, document.getDocId()));
     }
 

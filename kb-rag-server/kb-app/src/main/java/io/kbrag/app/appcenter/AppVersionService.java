@@ -366,7 +366,23 @@ public class AppVersionService {
     @Transactional(rollbackFor = Exception.class)
     public void markGating(AppVersion version) {
         transition(version, AppVersionStatus.GATING);
+        // 自动填充只补空值，沿用读出来的旧时间会让刚开始的门禁看起来早已超时。
+        version.setUpdatedAt(LocalDateTime.now());
         appVersionMapper.updateById(version);
+    }
+
+    /**
+     * 列出进入门禁后长时间没有结论的版本。
+     *
+     * @param startedBefore 早于该时刻进入门禁
+     * @return 版本业务 id
+     */
+    public List<String> gatingSince(LocalDateTime startedBefore) {
+        return appVersionMapper.selectList(new LambdaQueryWrapper<AppVersion>()
+                        .eq(AppVersion::getStatus, AppVersionStatus.GATING)
+                        .lt(AppVersion::getUpdatedAt, startedBefore)
+                        .orderByAsc(AppVersion::getId))
+                .stream().map(AppVersion::getAppVersionId).toList();
     }
 
     /**

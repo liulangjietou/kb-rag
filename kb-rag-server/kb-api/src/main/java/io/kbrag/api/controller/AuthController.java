@@ -1,5 +1,6 @@
 package io.kbrag.api.controller;
 
+import io.kbrag.api.annotation.AuditedOperation;
 import io.kbrag.api.dto.ChangePasswordRequest;
 import io.kbrag.api.dto.CaptchaChallengeResponse;
 import io.kbrag.api.dto.CaptchaTrackPointRequest;
@@ -121,6 +122,7 @@ public class AuthController {
      * @return empty success envelope
      */
     @PostMapping("/change-password")
+    @AuditedOperation(module = "USER", action = "CHANGE_PASSWORD", targetType = "USER", targetId = "#username")
     public Result<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request,
                                        @RequestAttribute(AuthInterceptor.ATTR_USERNAME) String username) {
         authService.changePassword(username, request.oldPassword(), request.newPassword());

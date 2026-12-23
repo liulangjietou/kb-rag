@@ -61,7 +61,7 @@ public class ChunkAnnotationController {
     @AuditedOperation(module = "ANNOTATION", action = "EDIT", targetType = "CHUNK", targetId = "#chunkId")
     public Result<ChunkResponse> edit(@PathVariable String chunkId,
                                       @Valid @RequestBody UpdateChunkRequest request) {
-        kbResourceGuard.requireChunkAccess(chunkId);
+        kbResourceGuard.requireChunkContentAccess(chunkId);
         return Result.success(ChunkResponse.from(chunkAnnotationService.edit(chunkId, request.content())));
     }
 
@@ -76,7 +76,7 @@ public class ChunkAnnotationController {
     @AuditedOperation(module = "ANNOTATION", action = "TOGGLE", targetType = "CHUNK", targetId = "#chunkId")
     public Result<Map<String, Object>> toggle(@PathVariable String chunkId,
                                               @Valid @RequestBody ToggleChunkRequest request) {
-        kbResourceGuard.requireChunkAccess(chunkId);
+        kbResourceGuard.requireChunkContentAccess(chunkId);
         List<String> changed = chunkAnnotationService.toggle(chunkId, request.enabled());
         return Result.success(Map.of(FIELD_CHANGED_CHUNK_IDS, changed));
     }
@@ -90,7 +90,7 @@ public class ChunkAnnotationController {
     @PostMapping("/merge")
     @AuditedOperation(module = "ANNOTATION", action = "MERGE", targetType = "CHUNK")
     public Result<ChunkResponse> merge(@Valid @RequestBody MergeChunksRequest request) {
-        kbResourceGuard.requireChunkAccess(request.chunkIds().get(0));
+        kbResourceGuard.requireChunkContentAccess(request.chunkIds().get(0));
         return Result.success(ChunkResponse.from(chunkAnnotationService.merge(request.chunkIds())));
     }
 
@@ -105,7 +105,7 @@ public class ChunkAnnotationController {
     @AuditedOperation(module = "ANNOTATION", action = "SPLIT", targetType = "CHUNK", targetId = "#chunkId")
     public Result<Map<String, Object>> split(@PathVariable String chunkId,
                                              @Valid @RequestBody SplitChunkRequest request) {
-        kbResourceGuard.requireChunkAccess(chunkId);
+        kbResourceGuard.requireChunkContentAccess(chunkId);
         List<ChunkResponse> parts = chunkAnnotationService.split(chunkId, request.splitOffsets()).stream()
                 .map(ChunkResponse::from).toList();
         return Result.success(Map.of(FIELD_CHUNKS, parts));

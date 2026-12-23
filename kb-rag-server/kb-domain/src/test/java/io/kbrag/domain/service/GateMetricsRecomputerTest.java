@@ -4,6 +4,7 @@ import io.kbrag.domain.model.GateCaseOutcome;
 import io.kbrag.domain.model.GateComparison;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -95,13 +96,24 @@ class GateMetricsRecomputerTest {
     }
 
     @Test
-    void shouldTreatACaseWithNoDeclaredEvidenceAsZeroRecall() {
-        GateComparison comparison = recomputer.recompute(
-                List.of(new GateCaseOutcome("c1", true, 0, 0, false)),
-                List.of(new GateCaseOutcome("c1", true, 0, 0, false)));
+    void shouldCountOnlyCasesWithEvidenceTowardsTheRequiredSampleSize() {
+        List<GateCaseOutcome> outcomes = new ArrayList<>();
+        for (int i = 0; i < 49; i++) {
+            outcomes.add(hit("answerable_" + i));
+        }
+        for (int i = 0; i < 16; i++) {
+            outcomes.add(new GateCaseOutcome("refusal_" + i, false, 0, 0, true));
+        }
 
-        assertEquals(0.0d, comparison.candidate().recall(), 1e-9d);
+        GateComparison firstRelease = recomputer.recompute(outcomes, List.of());
+        GateComparison comparison = recomputer.recompute(outcomes, outcomes);
+
+        // 65 道题里只有 49 道能考察检索，达不到 50 道的门槛。
+        assertEquals(49, firstRelease.effectiveCases());
+        assertEquals(49, comparison.effectiveCases());
         assertEquals(1.0d, comparison.candidate().hitRate(), 1e-9d);
+        assertEquals(1.0d, comparison.candidate().recall(), 1e-9d);
+        assertEquals(0, comparison.degradedCases());
     }
 
     private GateCaseOutcome hit(String caseId) {

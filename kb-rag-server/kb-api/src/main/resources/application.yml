@@ -478,6 +478,10 @@ kb:
     stale-ratio: ${GATE_STALE_RATIO:0.15}
     run-timeout-ms: ${GATE_RUN_TIMEOUT_MS:1800000}
     poll-interval-ms: ${GATE_POLL_INTERVAL_MS:2000}
+    # 进程在门禁评测期间退出时，把停在「门禁中」的版本改为可重试。判定时限是 run-timeout-ms 再加 5 分钟，
+    # 本进程仍在执行的门禁不受影响。
+    recovery-enabled: ${GATE_RECOVERY_ENABLED:true}
+    recovery-interval-ms: ${GATE_RECOVERY_INTERVAL_MS:60000}
   open-api:
     # Token bucket rate assigned to a freshly created API key, in requests per second.
     rate-limit-default: ${API_RATE_LIMIT_DEFAULT:10}

@@ -98,7 +98,10 @@ class ApiAuditArchiveServiceTest {
 
         assertEquals(3, service.archiveExpired());
 
-        verify(objectStorage, org.mockito.Mockito.times(2)).put(anyString(), any(), anyLong(), anyString());
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        verify(objectStorage, org.mockito.Mockito.times(2)).put(keys.capture(), any(), anyLong(), anyString());
+        // 两批在同一秒内完成时也不能写到同一个对象，否则前一批的审计记录就此丢失。
+        assertEquals(2, keys.getAllValues().stream().distinct().count());
     }
 
     @Test

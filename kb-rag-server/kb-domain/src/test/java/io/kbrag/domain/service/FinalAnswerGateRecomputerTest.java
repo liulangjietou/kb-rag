@@ -36,11 +36,11 @@ class FinalAnswerGateRecomputerTest {
 
     private FinalAnswerCaseOutcome judged(String caseId, int score) {
         return new FinalAnswerCaseOutcome(caseId, score, score, score, score, score, score,
-                true, 10, true, false);
+                true, 10, true, false, false);
     }
 
     private FinalAnswerCaseOutcome failed(String caseId) {
         return new FinalAnswerCaseOutcome(caseId, null, null, null, null, null, null,
-                null, 10, true, false);
+                null, 10, true, false, false);
     }
 }

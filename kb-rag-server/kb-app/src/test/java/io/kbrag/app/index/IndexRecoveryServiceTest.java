@@ -182,6 +182,43 @@ class IndexRecoveryServiceTest {
     }
 
     @Test
+    void shouldResumeANewVersionThatWasLostWhileThePreviousOneKeptServing() {
+        document("doc_1", "INDEXED", "dv_1", LONG_AGO);
+        version("dv_1", "doc_1", "ACTIVE");
+        // v2 已上传、线程还没开工就停机：文档仍显示旧版本的状态，也没有任务行。
+        version("dv_2", "doc_1", "BUILDING");
+
+        assertEquals(1, service.recover());
+
+        verify(pipeline).submit("dv_2");
+    }
+
+    @Test
+    void shouldCloseALostVersionInsteadOfLettingItReplaceANewerOne() {
+        document("doc_1", "INDEXED", "dv_3", LONG_AGO);
+        version("dv_2", "doc_1", "BUILDING");
+        version("dv_3", "doc_1", "ACTIVE");
+
+        assertEquals(0, service.recover());
+
+        verifyNoInteractions(pipeline);
+        assertEquals("BUILD_FAILED", jdbc.queryForObject(
+                "SELECT status FROM t_kb_document_version WHERE version_id = 'dv_2'", String.class));
+    }
+
+    @Test
+    void shouldNotResumeALostVersionThatIsStillQueuedHere() {
+        document("doc_1", "INDEXED", "dv_1", LONG_AGO);
+        version("dv_1", "doc_1", "ACTIVE");
+        version("dv_2", "doc_1", "BUILDING");
+        when(dispatcher.isInFlight("dv_2")).thenReturn(true);
+
+        assertEquals(0, service.recover());
+
+        verifyNoInteractions(pipeline);
+    }
+
+    @Test
     void shouldHandAnInterruptedCleanupBackToItsOwnRetryScan() {
         task("kb_deleted", "CLEANUP", "RUNNING", 0);
         task("kb_waiting", "CLEANUP", "PENDING", 0);
@@ -198,8 +235,8 @@ class IndexRecoveryServiceTest {
     }
 
     private void version(String versionId, String docId, String status) {
-        jdbc.update("INSERT INTO t_kb_document_version (version_id, doc_id, status) VALUES (?, ?, ?)",
-                versionId, docId, status);
+        jdbc.update("INSERT INTO t_kb_document_version (version_id, doc_id, status, updated_at) "
+                + "VALUES (?, ?, ?, ?)", versionId, docId, status, LONG_AGO);
     }
 
     private void task(String bizId, String type, String status, int interruptions) {

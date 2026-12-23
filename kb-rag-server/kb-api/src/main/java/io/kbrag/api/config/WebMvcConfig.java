@@ -59,7 +59,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
             "/internal/dict/ik/**",
             "/error");
 
-    private static final String[] ALLOWED_METHODS = {"GET", "POST", "PUT", "DELETE", "OPTIONS"};
+    private static final String[] ALLOWED_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"};
     private static final long CORS_MAX_AGE_SECONDS = 3600L;
 
     private final AuthInterceptor authInterceptor;

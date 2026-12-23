@@ -7,6 +7,7 @@ import io.kbrag.domain.service.ParentTextRedactor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -25,7 +26,7 @@ import java.util.function.Predicate;
  * with {@link ParentTextRedactor} performing the cut and this class supplying the positions. A child whose
  * offset was invalidated - it was edited, or it came out of a merge or a split - makes the whole parent fall
  * back to being returned in one piece, because a partial cut reads as a complete passage while missing a
- * section.
+ * section. 坐标缺失但正文仍能在父段里唯一定位的除外：早期的分片复用没有复制坐标，这类历史数据照常裁剪。
  *
  * <p>The disabled child ids are reported on the node either way, so a caller can always tell that something
  * inside the parent was excluded.
@@ -80,8 +81,8 @@ public class DisabledChildVisibility {
         Map<String, List<DisabledChild>> byParent = new HashMap<>();
         for (Chunk child : disabled) {
             byParent.computeIfAbsent(child.getParentId(), key -> new ArrayList<>())
-                    .add(new DisabledChild(child.getChunkId(), child.getParentStartOffset(),
-                            child.getParentEndOffset()));
+                    .add(new DisabledChild(child.getChunkId(), child.getContent(),
+                            child.getParentStartOffset(), child.getParentEndOffset()));
         }
         return byParent;
     }
@@ -147,18 +148,31 @@ public class DisabledChildVisibility {
      * One excluded child of a returned parent.
      *
      * @param chunkId           child chunk business id, reported on the node
+     * @param content           child text, used to find the passage again when the offsets are missing
      * @param parentStartOffset start offset inside the parent text, {@code null} when it was invalidated
      * @param parentEndOffset   exclusive end offset inside the parent text
      */
-    public record DisabledChild(String chunkId, Integer parentStartOffset, Integer parentEndOffset) {
+    public record DisabledChild(String chunkId, String content, Integer parentStartOffset,
+                                Integer parentEndOffset) {
 
         /**
          * Maps this child onto the span the redactor cuts.
          *
+         * <p>坐标缺失时按正文在父段里查找，只接受唯一命中：出现多次就无法判断被禁用的是哪一处，编辑过的
+         * 子片则根本找不到，这两种情况都保持未知。
+         *
+         * @param parentText text of the parent about to be returned
          * @return span, carrying {@code null} offsets when the position is unknown
          */
-        public ParentTextRedactor.Span toSpan() {
-            return new ParentTextRedactor.Span(parentStartOffset, parentEndOffset);
+        public ParentTextRedactor.Span spanIn(String parentText) {
+            if (parentStartOffset != null && parentEndOffset != null) {
+                return new ParentTextRedactor.Span(parentStartOffset, parentEndOffset);
+            }
+            if (StringUtils.isBlank(content) || StringUtils.countMatches(parentText, content) != 1) {
+                return new ParentTextRedactor.Span(null, null);
+            }
+            int start = parentText.indexOf(content);
+            return new ParentTextRedactor.Span(start, start + content.length());
         }
     }
 

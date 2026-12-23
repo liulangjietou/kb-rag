@@ -31,6 +31,9 @@ import java.util.List;
  * the aggregate hit condition; that is what standard rank quality metrics ask for, as opposed to "was
  * the case answered".
  *
+ * <p>没有标准证据的题不参与任何检索指标，见 {@link CaseJudgment#hasEvidence()}；它们的质量由
+ * {@link FinalAnswerMetricsCalculator} 的拒答指标反映。
+ *
  * @author owlzhangfq@gmail.com
  */
 @Component
@@ -45,12 +48,14 @@ public class EvalMetricsCalculator {
     /**
      * Aggregates one group of case judgments at one {@code K}.
      *
-     * @param judgments case judgments of the group, empty yields the zero metrics
+     * @param allJudgments case judgments of the group, the zero metrics when none declares evidence
      * @param k         evaluation {@code K}, the length every {@code relevancePerRank} list carries
      * @return aggregated metrics with their display only confidence intervals
      */
-    public EvalMetricsAtK aggregate(List<CaseJudgment> judgments, int k) {
-        if (CollectionUtils.isEmpty(judgments)) {
+    public EvalMetricsAtK aggregate(List<CaseJudgment> allJudgments, int k) {
+        List<CaseJudgment> judgments = CollectionUtils.emptyIfNull(allJudgments).stream()
+                .filter(CaseJudgment::hasEvidence).toList();
+        if (judgments.isEmpty()) {
             return EMPTY;
         }
         int caseCount = judgments.size();

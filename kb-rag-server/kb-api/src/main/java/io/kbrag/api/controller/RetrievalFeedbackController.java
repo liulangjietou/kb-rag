@@ -1,5 +1,6 @@
 package io.kbrag.api.controller;
 
+import io.kbrag.api.annotation.AuditedOperation;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import io.kbrag.api.annotation.RequiresPermission;
 import io.kbrag.api.dto.ConvertFeedbackRequest;
@@ -56,6 +57,8 @@ public class RetrievalFeedbackController {
      */
     @PostMapping("/api/v1/retrieval-feedback")
     @RequiresPermission({PermissionCodes.SEARCH_DEBUG, PermissionCodes.FEEDBACK_MANAGE})
+    @AuditedOperation(module = "FEEDBACK", action = "CREATE", targetType = "RETRIEVAL_FEEDBACK",
+            targetId = "#result.data.feedbackId")
     public Result<RetrievalFeedbackResponse> feedback(@Valid @RequestBody RetrievalFeedbackRequest request) {
         kbResourceGuard.requireKb(request.kbId());
         FeedbackVerdict verdict = FeedbackVerdict.from(request.verdict());
@@ -103,6 +106,8 @@ public class RetrievalFeedbackController {
      */
     @PostMapping("/api/v1/retrieval-feedback/{feedbackId}/convert")
     @RequiresPermission(PermissionCodes.FEEDBACK_MANAGE)
+    @AuditedOperation(module = "FEEDBACK", action = "CONVERT", targetType = "RETRIEVAL_FEEDBACK",
+            targetId = "#feedbackId")
     public Result<RetrievalFeedbackResponse> convert(@PathVariable String feedbackId,
                                                      @Valid @RequestBody ConvertFeedbackRequest request) {
         // Both ends are checked: the signal's own knowledge base and the data set it is about to be
@@ -121,6 +126,8 @@ public class RetrievalFeedbackController {
      */
     @PostMapping("/api/v1/retrieval-feedback/{feedbackId}/dismiss")
     @RequiresPermission(PermissionCodes.FEEDBACK_MANAGE)
+    @AuditedOperation(module = "FEEDBACK", action = "DISMISS", targetType = "RETRIEVAL_FEEDBACK",
+            targetId = "#feedbackId")
     public Result<RetrievalFeedbackResponse> dismiss(@PathVariable String feedbackId) {
         kbResourceGuard.requireFeedbackAccess(feedbackId);
         return Result.success(RetrievalFeedbackResponse.from(

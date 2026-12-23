@@ -1,6 +1,7 @@
 package io.kbrag.api.aspect;
 
 import io.kbrag.api.annotation.AuditedOperation;
+import io.kbrag.api.security.ClientIpResolver;
 import io.kbrag.app.audit.OperationAuditService;
 import io.kbrag.common.api.ErrorCode;
 import io.kbrag.common.context.RequestIdHolder;
@@ -8,7 +9,6 @@ import io.kbrag.common.util.JsonUtil;
 import io.kbrag.domain.context.UserContextHolder;
 import io.kbrag.domain.entity.OperationAudit;
 import io.kbrag.domain.model.UserPrincipal;
-import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
@@ -59,10 +59,8 @@ public class OperationAuditAspect {
     /** Detail key echoing the resolved target id. */
     private static final String DETAIL_TARGET_ID = "target_id";
 
-    private static final String HEADER_FORWARDED_FOR = "X-Forwarded-For";
-    private static final String FORWARDED_SEPARATOR = ",";
-
     private final OperationAuditService operationAuditService;
+    private final ClientIpResolver clientIpResolver;
 
     private final SpelExpressionParser parser = new SpelExpressionParser();
     private final ParameterNameDiscoverer parameterNames = new DefaultParameterNameDiscoverer();
@@ -174,7 +172,8 @@ public class OperationAuditAspect {
     }
 
     /**
-     * Resolves the caller address, honouring a single reverse proxy hop, the login audit discipline.
+     * Resolves the caller address through the trusted proxy boundary, so a caller cannot write an address of
+     * its own choosing into the trail by sending the forwarding header itself.
      *
      * @return source address, {@code null} outside a servlet request
      */
@@ -182,11 +181,6 @@ public class OperationAuditAspect {
         if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)) {
             return null;
         }
-        HttpServletRequest request = attributes.getRequest();
-        String forwarded = request.getHeader(HEADER_FORWARDED_FOR);
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(FORWARDED_SEPARATOR)[0].trim();
-        }
-        return request.getRemoteAddr();
+        return clientIpResolver.resolve(attributes.getRequest());
     }
 }

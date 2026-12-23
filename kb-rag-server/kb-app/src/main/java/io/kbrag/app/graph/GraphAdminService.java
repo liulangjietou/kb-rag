@@ -1,6 +1,7 @@
 package io.kbrag.app.graph;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import io.kbrag.app.document.DocumentAclService;
 import io.kbrag.app.kb.KnowledgeBaseService;
 import io.kbrag.common.exception.BizException;
 import io.kbrag.domain.entity.Chunk;
@@ -27,6 +28,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Read and control surface of the knowledge graph of one knowledge base, requirement section 4.9.
@@ -53,6 +55,7 @@ public class GraphAdminService {
     private final DocumentMapper documentMapper;
     private final DocumentVersionMapper documentVersionMapper;
     private final KbTaskMapper kbTaskMapper;
+    private final DocumentAclService documentAclService;
 
     /**
      * Flips the graph switch of a knowledge base.
@@ -147,6 +150,10 @@ public class GraphAdminService {
                 .eq(Chunk::getKbId, kbId).in(Chunk::getChunkId, chunkIds))) {
             chunkById.put(chunk.getChunkId(), chunk);
         }
+        // 受限文档的原文不能借图谱绕过文档授权，与检索链路使用同一裁剪规则。
+        Set<String> readable = Set.copyOf(documentAclService.trimRestricted(kbId, chunkById.values().stream()
+                .map(Chunk::getDocumentVersionId).distinct().toList()));
+        chunkById.values().removeIf(chunk -> !readable.contains(chunk.getDocumentVersionId()));
         Map<String, String> fileNameByDoc = fileNames(chunkById.values());
         Map<String, String> labelByVersion = versionLabels(chunkById.values());
 

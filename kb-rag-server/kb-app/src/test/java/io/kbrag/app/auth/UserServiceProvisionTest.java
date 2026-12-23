@@ -83,7 +83,7 @@ class UserServiceProvisionTest {
         service = new UserService(adminUserMapper, emailIdentityClaimService,
                 userRoleMapper, roleMapper,
                 tenantMapper, idGenerator, mock(BCryptPasswordEncoder.class),
-                consoleSessionService, principalResolver, properties);
+                consoleSessionService, principalResolver, properties, mock(RoleGrantGuard.class));
     }
 
     @Test
@@ -210,7 +210,7 @@ class UserServiceProvisionTest {
         when(encoder.encode("Secure123")).thenReturn("encoded");
         service = new UserService(adminUserMapper, emailIdentityClaimService,
                 userRoleMapper, roleMapper, tenantMapper, idGenerator, encoder,
-                consoleSessionService, principalResolver, properties);
+                consoleSessionService, principalResolver, properties, mock(RoleGrantGuard.class));
         when(adminUserMapper.selectOne(any())).thenReturn(existing);
         when(adminUserMapper.updateById(existing)).thenReturn(0);
 

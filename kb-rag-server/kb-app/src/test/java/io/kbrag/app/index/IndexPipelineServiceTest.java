@@ -1,6 +1,7 @@
 package io.kbrag.app.index;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import io.kbrag.app.kb.KnowledgeBaseService;
 import io.kbrag.app.support.MybatisLambdaCache;
 import io.kbrag.common.api.ErrorCode;
@@ -37,17 +38,24 @@ import org.mockito.InOrder;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -160,9 +168,13 @@ class IndexPipelineServiceTest {
         when(chunkEmbedder.embed(anyList())).thenReturn(Map.of());
         when(chunkMapper.selectList(any())).thenReturn(List.of());
 
-        service = new IndexPipelineService(documentMapper, documentVersionMapper, chunkMapper, objectStorage,
+        service = newService(new IndexTaskDispatcher(Runnable::run));
+    }
+
+    private IndexPipelineService newService(IndexTaskDispatcher dispatcher) {
+        return new IndexPipelineService(documentMapper, documentVersionMapper, chunkMapper, objectStorage,
                 parserClient, embeddingProvider, chunkEmbedder, chunkSplitter, taskLifecycle,
-                new IndexTaskDispatcher(Runnable::run), visionProvider,
+                dispatcher, visionProvider,
                 chunkIndexWriter, multimodalIndexManager, knowledgeBaseService, fingerprintFactory,
                 imageAssetService, documentCleaner, pagedContentAssembler, placeholderResolver,
                 versionArtifactReuser, activationHandler);
@@ -198,7 +210,7 @@ class IndexPipelineServiceTest {
     @Test
     void shouldBuildFromTheCopiedGenerationWithoutCallingTheParserWhenChunkReuseSucceeds() {
         when(versionArtifactReuser.hasChunks(SOURCE_VERSION_ID)).thenReturn(true);
-        when(versionArtifactReuser.copyChunks(any(), any(), eq(SOURCE_VERSION_ID), anyBoolean()))
+        when(versionArtifactReuser.copyChunks(any(), any(), eq(SOURCE_VERSION_ID), anyBoolean(), any()))
                 .thenReturn(List.of(chunk()));
 
         service.execute(VERSION_ID, DocumentVersionPlanner.Reuse.chunks(SOURCE_VERSION_ID, PARSED_OBJECT));
@@ -319,24 +331,128 @@ class IndexPipelineServiceTest {
     }
 
     @Test
-    void shouldWithdrawOnlyTheNewChunksWhenARerunFails() {
+    void shouldWithdrawOnlyWhatThisRunWroteWhenARerunFails() {
         document.setCurrentVersionId(VERSION_ID);
         version.setStatus(DocumentVersionStatus.ACTIVE);
-        when(chunkMapper.selectList(any()))
-                .thenReturn(List.of(chunkWithId("ck_old")))
-                .thenReturn(List.of(chunkWithId("ck_old"), chunkWithId("ck_new")));
+        givenSplitWrites("ck_new");
+        // 传进去的是同一个可变对象，事后再看只能看到最终值，必须在写库的当下取指纹。
+        List<String> persistedFingerprints = new ArrayList<>();
+        when(documentVersionMapper.updateById(any(DocumentVersion.class))).thenAnswer(invocation -> {
+            persistedFingerprints.add(invocation.<DocumentVersion>getArgument(0).getChunkFingerprint());
+            return 1;
+        });
+        // ck_other 不是本次写入的：可能来自构建期间的人工拆分，按前后差集撤回会把它一起删掉。
+        when(chunkMapper.selectList(any())).thenReturn(
+                List.of(chunkWithId("ck_old"), chunkWithId("ck_new"), chunkWithId("ck_other")));
         when(chunkEmbedder.embed(anyList())).thenThrow(new IllegalStateException("embedding is down"));
 
         service.execute(VERSION_ID);
 
-        ArgumentCaptor<LambdaQueryWrapper<Chunk>> removed = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-        verify(knowledgeBaseService).removeChunks(eq(KB_ID), removed.capture());
-        removed.getValue().getSqlSegment();
-        assertTrue(removed.getValue().getParamNameValuePairs().containsValue("ck_new"));
-        assertFalse(removed.getValue().getParamNameValuePairs().containsValue("ck_old"));
+        assertEquals(List.of("ck_new"), removedChunkIds());
         // 旧分片还在提供服务，版本不能被标成构建失败。
         assertEquals(DocumentVersionStatus.ACTIVE, version.getStatus());
         assertEquals(ProcessStatus.INDEX_FAILED, document.getProcessStatus());
+        // 失败的重建不能留下新配置的指纹，否则文档会被当成已经追平配置。
+        assertFalse(persistedFingerprints.contains("cf"));
+    }
+
+    @Test
+    void shouldLeaveExactlyOneGenerationWhenTwoRebuildsBothSucceed() {
+        document.setCurrentVersionId(VERSION_ID);
+        List<Chunk> stored = new ArrayList<>(List.of(chunkWithId("ck_old")));
+        when(chunkMapper.selectList(any())).thenAnswer(invocation -> List.copyOf(stored));
+        doAnswer(invocation -> {
+            List<String> removed = chunkIdsIn(invocation.getArgument(1));
+            stored.removeIf(chunk -> removed.contains(chunk.getChunkId()));
+            return null;
+        }).when(knowledgeBaseService).removeChunks(anyString(), any());
+        AtomicInteger sequence = new AtomicInteger();
+        when(chunkSplitter.split(any())).thenAnswer(invocation -> {
+            Chunk written = chunkWithId("ck_gen_" + sequence.incrementAndGet());
+            invocation.<ChunkSplitter.SplitRequest>getArgument(0).generation().record(written);
+            stored.add(written);
+            return List.of(written);
+        });
+
+        service.submitRebuild(VERSION_ID);
+        service.submitRebuild(VERSION_ID);
+
+        assertEquals(List.of("ck_gen_2"), stored.stream().map(Chunk::getChunkId).toList());
+    }
+
+    @Test
+    void shouldKeepTheServingGenerationWhenANewOneComesOutEmpty() {
+        document.setCurrentVersionId("dv_serving");
+        version.setStatus(DocumentVersionStatus.BUILDING);
+        when(chunkSplitter.split(any())).thenReturn(List.of());
+
+        service.execute(VERSION_ID);
+
+        verify(knowledgeBaseService, never()).removeChunks(anyString(), any());
+        verify(activationHandler, never()).activateAndFollowUp(any(), any());
+        verify(taskLifecycle, never()).complete(any());
+        assertEquals("dv_serving", document.getCurrentVersionId());
+        assertEquals(DocumentVersionStatus.BUILD_FAILED, version.getStatus());
+        // 控制台要能直接告诉运维去查原文件和清洗规则，而不是一句笼统的失败。
+        assertTrue(document.getFailReason().contains("清洗规则"));
+    }
+
+    @Test
+    void shouldKeepTheOldChunksWhenARebuildOfTheServingVersionComesOutEmpty() {
+        document.setCurrentVersionId(VERSION_ID);
+        version.setStatus(DocumentVersionStatus.ACTIVE);
+        when(chunkMapper.selectList(any())).thenReturn(List.of(chunkWithId("ck_old")));
+        when(chunkSplitter.split(any())).thenReturn(List.of());
+
+        service.rebuild(VERSION_ID);
+
+        verify(knowledgeBaseService, never()).removeChunks(anyString(), any());
+        assertEquals(DocumentVersionStatus.ACTIVE, version.getStatus());
+        assertEquals(ProcessStatus.INDEX_FAILED, document.getProcessStatus());
+    }
+
+    @Test
+    void shouldNeverWriteBackTheVersionPointerItReadAtTheStart() {
+        document.setCurrentVersionId(VERSION_ID);
+
+        service.rebuild(VERSION_ID);
+
+        // 构建期间运维切换了版本的话，写回开始时读到的指针等于撤销这次切换。
+        ArgumentCaptor<LambdaUpdateWrapper<Document>> updates = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(documentMapper, atLeastOnce()).update(any(), updates.capture());
+        assertTrue(updates.getAllValues().stream()
+                .noneMatch(update -> update.getSqlSet().contains("current_version_id")));
+    }
+
+    @Test
+    void shouldRefuseToReparseADocumentThatIsStillBeingProcessed() {
+        Deque<Runnable> queue = new ArrayDeque<>();
+        service = newService(new IndexTaskDispatcher(queue::add));
+        service.submit(VERSION_ID);
+
+        assertThrows(BizException.class, () -> service.reparse(VERSION_ID, null));
+
+        verify(taskLifecycle, never()).start(anyString(), eq(TaskType.PARSE));
+    }
+
+    private void givenSplitWrites(String chunkId) {
+        when(chunkSplitter.split(any())).thenAnswer(invocation -> {
+            Chunk written = chunkWithId(chunkId);
+            invocation.<ChunkSplitter.SplitRequest>getArgument(0).generation().record(written);
+            return List.of(written);
+        });
+    }
+
+    private List<String> removedChunkIds() {
+        ArgumentCaptor<LambdaQueryWrapper<Chunk>> removed = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(knowledgeBaseService).removeChunks(eq(KB_ID), removed.capture());
+        return chunkIdsIn(removed.getValue());
+    }
+
+    private static List<String> chunkIdsIn(LambdaQueryWrapper<Chunk> predicate) {
+        predicate.getSqlSegment();
+        return predicate.getParamNameValuePairs().values().stream().map(String::valueOf)
+                .filter(value -> value.startsWith("ck_")).sorted().toList();
     }
 
     private static Chunk chunkWithId(String chunkId) {

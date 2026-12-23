@@ -1,5 +1,6 @@
 package io.kbrag.api.controller;
 
+import io.kbrag.api.annotation.AuditedOperation;
 import io.kbrag.api.annotation.RequiresPermission;
 import io.kbrag.api.dto.GraphEntityChunkResponse;
 import io.kbrag.api.dto.GraphEntityResponse;
@@ -67,6 +68,8 @@ public class GraphController {
      */
     @PutMapping("/config")
     @RequiresPermission(PermissionCodes.KB_WRITE)
+    @AuditedOperation(module = "KB", action = "UPDATE_GRAPH_CONFIG", targetType = "KNOWLEDGE_BASE",
+            targetId = "#kbId")
     public Result<Map<String, Object>> updateConfig(@PathVariable String kbId,
                                                     @Valid @RequestBody UpdateGraphConfigRequest request) {
         kbResourceGuard.requireKb(kbId);
@@ -82,6 +85,7 @@ public class GraphController {
      */
     @PostMapping("/extract")
     @RequiresPermission(PermissionCodes.DOC_WRITE)
+    @AuditedOperation(module = "KB", action = "EXTRACT_GRAPH", targetType = "KNOWLEDGE_BASE", targetId = "#kbId")
     public Result<Map<String, Object>> extract(@PathVariable String kbId) {
         kbResourceGuard.requireKb(kbId);
         return Result.success(Map.of(FIELD_TASK_ID, graphAdminService.triggerExtraction(kbId)));
