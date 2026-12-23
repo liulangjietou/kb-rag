@@ -79,15 +79,55 @@ python3 kb-rag-deploy/eval-suites/enterprise-v1/tools/import_eval_suite.py \
   --export-batch-dir /Volumes/fyoung/tmp/kb-rag-batch-payloads
 ```
 
-## 四、维护与离线校验
+## 四、正式版多库回放（`enterprise-v1/replay/`）
+
+发布门禁按评测集所属的**单个知识库**执行，适合调参；正式请求还要经过多库路由和跨库竞争，所以单库成绩不能代表正式版效果。回放直接调用开放接口 `POST /api/v1/knowledge/chat`，核对每次回答由哪个应用版本提供、选中了哪些知识库、正文 `[n]` 实际引用了哪篇文档的哪个版本。回放结果不计入单库评测分数。
+
+| 场景 | 题数 | 核对什么 |
+|---|---:|---|
+| `similar_policy` | 3 | 现行制度与已废止制度同时在库时，引用的是问题所指的那一版 |
+| `misrouting` | 3 | 用客服口吻问运维问题、需要两个库才能答全时，路由没有选错或漏选 |
+| `figure_only` | 2 | 答案只画在 PDF 图片里，文字层没有 |
+| `post_release` | 1 | 应用发布后才上传的文档，不会进入正式版的引用和回答 |
 
 ```bash
+cd kb-rag-deploy/eval-suites/enterprise-v1/tools
+export KB_RAG_TOKEN="<你的 satoken>"
+
+# 1. 建立 4 个「企业回放-」知识库、上传 10 篇文档，并记录发布时的文档版本
+python3 replay_released_app.py prepare --bindings /path/to/replay-bindings.json
+
+# 2. 在控制台新建应用，关联这 4 个知识库并开启知识库路由，发布一个版本，创建该应用的 API Key
+
+# 3. 发布完成后再上传「发布后新增」的文档（顺序不能颠倒）
+python3 replay_released_app.py upload-late --bindings /path/to/replay-bindings.json
+
+# 4. 回放。--note 用来记录嵌入模型、重排等配置，便于日后对比
+export KB_RAG_API_KEY="<应用的 API Key>"
+python3 replay_released_app.py run --bindings /path/to/replay-bindings.json \
+  --app-id app_xxxxxxxx --app-version v1 \
+  --note embedding=模型名 --note rerank=on --report /path/to/replay-report.json
+```
+
+- 退出码：`0` 全部通过，`1` 有题目不符合预期，`2` 参数、凭据或准备步骤有问题；调用失败的题在报告里单列为 `call_failed`。
+- `figure_only` 要求解析时开启了图片理解；没有开启时这两题不通过属于预期结果。
+- 每次回放都会调用对话模型并产生费用；只想看某类问题可加 `--scenarios similar_policy,misrouting`。
+- 重新发布前若改过语料，请换一个 `--bindings` 文件并使用新的知识库，否则版本核对会以旧记录为准。
+
+## 五、维护与离线校验
+
+```bash
+# 0. 安装校验器依赖（python-docx、PyMuPDF、openpyxl，版本与 kb-rag-parser 一致）
+pip install -r kb-rag-deploy/eval-suites/enterprise-v1/tools/requirements.txt
+
 # 1. 重新确定性生成 docx / xlsx / pdf（正文未改时字节与 SHA-256 完全不变）
 python3 kb-rag-deploy/eval-suites/enterprise-v1/tools/generate_enterprise_docs.py
 
-# 2. 离线全量校验（SHA-256 + 字段契约 + NFKC 去空白精确子串匹配）
+# 2. 离线全量校验（SHA-256 + 字段契约 + NFKC 去空白精确子串匹配 + 回放样本出处核对）
 python3 kb-rag-deploy/eval-suites/enterprise-v1/tools/verify_eval_suites.py
 
 # 3. 运行单元测试（含 Mock Server 完整导入、幂等与异常分支验证）
 python3 -m unittest discover -s kb-rag-deploy/eval-suites/enterprise-v1/tools -p "test_*.py" -v
 ```
+
+第 2、3 步已接入仓库 CI 的 Deploy contracts 任务，每个 PR 都会自动执行。

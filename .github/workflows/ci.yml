@@ -210,6 +210,16 @@ jobs:
       - name: Run deploy unit tests
         run: python3 -m unittest discover -s tests -p 'test_*.py'
 
+      # 校验器要用与解析服务同版本的库抽取 docx / pdf / xlsx 文本
+      - name: Install evaluation suite dependencies
+        run: pip install -r eval-suites/enterprise-v1/tools/requirements.txt
+
+      - name: Validate evaluation suites
+        run: python3 eval-suites/enterprise-v1/tools/verify_eval_suites.py
+
+      - name: Run evaluation tool tests
+        run: python3 -m unittest discover -s eval-suites/enterprise-v1/tools -p 'test_*.py'
+
       - name: Validate repository configuration contract
         run: python3 scripts/validate_config.py
 

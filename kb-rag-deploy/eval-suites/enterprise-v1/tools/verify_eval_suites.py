@@ -8,7 +8,9 @@
 2. 校验 datasets/*.json 的字段契约（对齐 EvalCaseRequest 与 EvalDatasetService#validate）；
 3. 校验每条 SPAN 证据均为对应文档解析文本的精确连续子串（采用与
    OverlapRatioCalculator / ChunkTextHasher 完全一致的 NFKC + 去空白 + 去 '*' 归一化）；
-4. 统计各套件、业务域、锚定类型、单/多轮、拒答与多证据分布。
+4. 统计各套件、业务域、锚定类型、单/多轮、拒答与多证据分布；
+5. 校验正式版多库回放样本（replay/）：语料哈希、引用关系、答案要点确有出处，
+   以及“仅图表能回答”“发布后新增”两类样本没有在其他文字里泄露答案。
 
 用法：
     python3 verify_eval_suites.py
@@ -29,6 +31,7 @@ import fitz
 import openpyxl
 
 SUITE_DIR = Path(__file__).resolve().parent.parent
+REPLAY_FILE = "replay/released-multi-kb.json"
 MAX_NOTE_LENGTH = 1024
 VALID_ANCHOR_TYPES = {"SPAN", "DOCUMENT"}
 VALID_ROLES = {"user", "assistant"}
@@ -240,8 +243,67 @@ def verify_suite(suite_dir: Path = SUITE_DIR) -> Tuple[List[str], Dict[str, obje
     return errors, stats
 
 
+def verify_replay(suite_dir: Path = SUITE_DIR) -> Tuple[List[str], Dict[str, int]]:
+    """校验正式版多库回放样本，返回 (错误列表, 各场景题数)。"""
+    errors: List[str] = []
+    replay = json.loads((suite_dir / REPLAY_FILE).read_text(encoding="utf-8"))
+    aliases = {kb["alias"] for kb in replay["knowledge_bases"]}
+    texts: Dict[str, str] = {}
+    for group in ("documents", "late_documents"):
+        for doc in replay[group]:
+            name, path = doc["file_name"], suite_dir / doc["file_name"]
+            if doc["kb"] not in aliases:
+                errors.append(f"replay: unknown knowledge base {doc['kb']} for {name}")
+            if not path.is_file():
+                errors.append(f"replay: missing document file: {name}")
+                continue
+            if sha256_file(path) != doc["content_hash_sha256"]:
+                errors.append(f"replay: hash mismatch for {name}")
+            texts[name] = normalize_for_overlap(extract_document_text(path))
+    released = {doc["file_name"] for doc in replay["documents"]}
+    late = {doc["file_name"] for doc in replay["late_documents"]}
+
+    scenarios: Counter = Counter()
+    seen = set()
+    for case in replay["cases"]:
+        cid, scenario = case["case_id"], case["scenario"]
+        scenarios[scenario] += 1
+        if cid in seen:
+            errors.append(f"{cid}: duplicate case_id")
+        seen.add(cid)
+        if not case["query"].strip():
+            errors.append(f"{cid}: query must not be blank")
+        for kb in case["required_kbs"] + case["excluded_kbs"]:
+            if kb not in aliases:
+                errors.append(f"{cid}: unknown knowledge base {kb}")
+        for name in case["required_docs"] + case["forbidden_docs"]:
+            if name not in released:
+                errors.append(f"{cid}: document is not part of the released corpus: {name}")
+
+        required_text = "".join(texts.get(name, "") for name in case["required_docs"])
+        if scenario == "figure_only":
+            # 要点一旦出现在文字层，这道题就测不出图表能力
+            for token in case.get("figure_text") or case["answer_contains"]:
+                if any(normalize_for_overlap(token) in texts.get(name, "") for name in released):
+                    errors.append(f"{cid}: figure-only text also appears in the text layer: {token}")
+        else:
+            for token in case["answer_contains"]:
+                if normalize_for_overlap(token) not in required_text:
+                    errors.append(f"{cid}: expected answer text has no source: {token}")
+        if scenario == "post_release":
+            for token in case["answer_excludes"]:
+                norm = normalize_for_overlap(token)
+                if any(norm in texts.get(name, "") for name in released):
+                    errors.append(f"{cid}: post-release text already exists in the released corpus: {token}")
+                if not any(norm in texts.get(name, "") for name in late):
+                    errors.append(f"{cid}: post-release text has no source: {token}")
+    return errors, dict(scenarios)
+
+
 def main() -> int:
     errors, stats = verify_suite(SUITE_DIR)
+    replay_errors, scenarios = verify_replay(SUITE_DIR)
+    errors = errors + replay_errors
     if errors:
         for err in errors:
             log_error(err)
@@ -260,6 +322,7 @@ def main() -> int:
     )
     log_info(f"difficulties={dict(stats['difficulties'])}")
     log_info(f"doc_coverage={dict(stats['doc_coverage'])}")
+    log_info(f"released replay scenarios={scenarios}")
     return 0
 
 
