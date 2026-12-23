@@ -21,14 +21,18 @@
 #                 滑块验证码换来的一次性 captcha_proof，命令行无法直接登录；取法：浏览器
 #                 登录控制台后，在开发者工具 Console 执行
 #                 localStorage.getItem('kb-rag-web:auth-token')。
-#                 留空则请求会收到 401，属于真实信号而非脚本 bug，不在此拦截
+#                 留空或已过期时，压测前的确认请求会失败并退出
 #   KB_ID         必填，压测目标知识库业务主键
-#   QUERY_FILE    每行一条查询的 UTF-8 文本文件；不提供则使用脚本内置 10 条中文查询
+#   QUERY_FILE    每行一条查询的 UTF-8 文本文件；不提供则使用脚本内置 10 条中文查询。
+#                 第一行用于压测前的确认请求，请放一条一定能检索到内容的查询
 #   TOTAL         压测总请求数，默认 200
 #   CONCURRENCY   并发数（每一批同时发出的请求数），默认 5
 #
-# 退出码：0 = 全部请求 HTTP 2xx；1 = 前置校验失败（依赖缺失/必填参数缺失/参数非法）；
-#         2 = 压测已完整跑完但存在请求错误（连接失败或非 2xx，含服务未启动的场景）。
+# 压测前先发一次请求，确认 HTTP 200、业务码 OK 且检索到内容，否则直接退出。鉴权失败、知识库填错
+# 或空库同样能很快返回，这时得出的延迟没有意义。
+#
+# 退出码：0 = 全部请求 HTTP 2xx；1 = 前置校验失败（依赖缺失/参数非法/压测前的确认请求不通过）；
+#         2 = 压测已完整跑完但存在请求错误（连接失败或非 2xx）。
 #
 # 日志规范：仅 info/error 两级，日志文本用英文，说明性注释用中文。
 
@@ -65,7 +69,7 @@ if [[ -z "${KB_ID}" ]]; then
 fi
 
 if [[ -z "${TOKEN}" ]]; then
-  log_info "TOKEN is empty, requests will hit auth and likely return 401 (this is a real signal, not a script bug)"
+  log_info "TOKEN is empty, the preflight request will most likely be rejected with 401"
 fi
 
 if ! [[ "${TOTAL}" =~ ^[0-9]+$ ]] || [[ "${TOTAL}" -le 0 ]]; then
@@ -126,7 +130,7 @@ log_info "plan: total=${TOTAL} concurrency=${CONCURRENCY}"
 # 结果写各自独立文件（并发写同一文件会导致行交错，独立文件后统一合并最简单可靠）
 # ---------------------------------------------------------------------
 run_one() {
-  local idx="$1" out_file="$2"
+  local idx="$1" out_file="$2" body_file="${3:-/dev/null}"
   local line_no query escaped_query resp
 
   line_no=$(( (idx % QUERY_COUNT) + 1 ))
@@ -139,7 +143,7 @@ run_one() {
   # curl 请求失败（连接拒绝/超时/DNS 失败等）时 http_code 落 000，time_total 为
   # 失败前的耗时；-w 的输出与 curl 自身的非零退出码无关，即使服务不在也能拿到
   # 结构化结果，这是本脚本"服务未启动仍给出清晰报错"的关键
-  resp="$(curl -s -o /dev/null --max-time 10 \
+  resp="$(curl -s -o "${body_file}" --max-time 10 \
     -w '%{http_code} %{time_total}' \
     -X POST "${SEARCH_URL}" \
     -H "Content-Type: application/json" \
@@ -150,6 +154,29 @@ run_one() {
   [[ -z "${resp}" ]] && resp="000 0"
   echo "${resp}" > "${out_file}"
 }
+
+# ---------------------------------------------------------------------
+# 压测前的确认请求。响应正文里的引号都带转义，所以下面两个匹配只会命中真正的字段
+# ---------------------------------------------------------------------
+PREFLIGHT_BODY="${WORK_DIR}/preflight_body.json"
+: > "${PREFLIGHT_BODY}"
+run_one 0 "${WORK_DIR}/preflight.txt" "${PREFLIGHT_BODY}"
+PREFLIGHT_CODE="$(awk '{ print $1 }' "${WORK_DIR}/preflight.txt")"
+if [[ "${PREFLIGHT_CODE}" != "200" ]]; then
+  log_error "preflight request failed, http_code=${PREFLIGHT_CODE} (000 = connection/timeout failure), benchmark not started"
+  log_error "check: is kb-rag-server reachable at ${BASE_URL}? is KB_ID=${KB_ID} correct? is TOKEN valid?"
+  exit 1
+fi
+if ! grep -Eq '"code"[[:space:]]*:[[:space:]]*"OK"' "${PREFLIGHT_BODY}"; then
+  log_error "preflight request returned HTTP 200 without business code OK, benchmark not started"
+  exit 1
+fi
+if ! grep -Eq '"nodes"[[:space:]]*:[[:space:]]*\[[[:space:]]*\{' "${PREFLIGHT_BODY}"; then
+  log_error "preflight request retrieved nothing, benchmark not started: latency of empty results is meaningless"
+  log_error "check: does KB_ID=${KB_ID} hold indexed documents? is the first line of QUERY_FILE a query that hits them?"
+  exit 1
+fi
+log_info "preflight passed, the first query retrieved content"
 
 RESULT_FILE="${WORK_DIR}/results.txt"
 : > "${RESULT_FILE}"
