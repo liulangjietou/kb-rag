@@ -17,6 +17,7 @@ import type { ColumnsType } from 'antd/es/table';
 import type { Dayjs } from 'dayjs';
 import { listOperationAudits } from '../../api/operationAudit';
 import type { OperationAuditEntry } from '../../api/types';
+import LoadFailure from '../../components/LoadFailure';
 import PageHeader from '../../components/PageHeader';
 
 const PAGE_SIZE = 20;
@@ -38,6 +39,7 @@ export default function OperationAuditPage() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [moduleFilter, setModuleFilter] = useState('');
   const [usernameFilter, setUsernameFilter] = useState('');
   const [timeRange, setTimeRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
@@ -61,6 +63,10 @@ export default function OperationAuditPage() {
         setItems(result.items);
         setTotal(result.total);
         setPage(targetPage);
+        setLoadFailed(false);
+      } catch {
+        // 失败原因由请求层提示；这里只记录状态，已有数据继续保留。
+        setLoadFailed(true);
       } finally {
         setLoading(false);
       }
@@ -156,7 +162,11 @@ export default function OperationAuditPage() {
         <Typography.Text type="secondary">审计行异步落库，刚执行的操作可能需要稍等刷新</Typography.Text>
       </Space>
 
+      {loadFailed && (
+        <LoadFailure subject="审计记录" stale={items.length > 0} loading={loading} onRetry={() => load(page, moduleFilter, usernameFilter, from, to)} />
+      )}
       <Table<OperationAuditEntry>
+        locale={{ emptyText: loadFailed ? '加载失败，请重试' : undefined }}
         className="management-table"
         rowKey="audit_id"
         loading={loading}

@@ -1,7 +1,7 @@
 import { MessageOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { Alert, Button, Drawer, Empty, Input, Select, Skeleton } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { clearToken } from '../../api/authStorage';
 import { employeeWorkspace, EmployeeApiError, type ConversationPage, type EmployeeApplication } from '../../api/employeeWorkspace';
 import { useAuth } from '../../auth/AuthContext';
@@ -30,12 +30,15 @@ export default function EmployeeWorkspacePage() {
   currentScope.current = locationScope;
   const { logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const returnTo = useRef(location);
+  returnTo.current = location;
   const changed = useCallback(() => setListEpoch((value) => value + 1), []);
   const onAuthorizationError = useCallback((failure: EmployeeApiError) => {
     if (failure.code === 'UNAUTHORIZED' || failure.code === '401') {
       clearToken();
       logout();
-      navigate('/login', { replace: true });
+      navigate('/login', { replace: true, state: { from: returnTo.current } });
     }
   }, [logout, navigate]);
 

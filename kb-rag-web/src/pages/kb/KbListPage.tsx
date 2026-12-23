@@ -8,6 +8,7 @@ import type { DemoStatus, KnowledgeBase } from '../../api/types';
 import { useAuth } from '../../auth/AuthContext';
 import { PERMISSIONS } from '../../auth/permissions';
 import ResourceMenu from '../../components/ResourceMenu';
+import LoadFailure from '../../components/LoadFailure';
 import PageHeader from '../../components/PageHeader';
 import CreateKbModal from './components/CreateKbModal';
 import EditKbModal from './components/EditKbModal';
@@ -16,6 +17,7 @@ export default function KbListPage() {
   const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
   const [keyword, setKeyword] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [editingKb, setEditingKb] = useState<KnowledgeBase | null>(null);
   const [demoStatus, setDemoStatus] = useState<DemoStatus | null>(null);
@@ -31,6 +33,10 @@ export default function KbListPage() {
     try {
       const data = await listKnowledgeBases();
       setKbs(data);
+      setLoadFailed(false);
+    } catch {
+      // 失败原因由请求层提示；这里只记录状态，已有数据继续保留。
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -42,7 +48,7 @@ export default function KbListPage() {
 
   // Drives the empty-state "一键导入 Demo 知识库" button (M3-CONTRACTS.md section 3.7/4).
   useEffect(() => {
-    getDemoStatus().then(setDemoStatus);
+    getDemoStatus().then(setDemoStatus).catch(() => undefined);
   }, []);
 
   const handleDelete = async (kbId: string) => {
@@ -95,10 +101,13 @@ export default function KbListPage() {
           value={keyword}
           onChange={(event) => setKeyword(event.target.value)}
         />
-        <Typography.Text type="secondary">共 {kbs.length} 个知识库</Typography.Text>
+        {!(loadFailed && kbs.length === 0) && <Typography.Text type="secondary">共 {kbs.length} 个知识库</Typography.Text>}
       </div>
+      {loadFailed && (
+        <LoadFailure subject="知识库列表" stale={kbs.length > 0} loading={loading} onRetry={loadKbs} />
+      )}
       <Spin spinning={loading}>
-        {!loading && kbs.length === 0 ? (
+        {!loading && !loadFailed && kbs.length === 0 ? (
           <Card className="workbench-empty-card">
             <Empty
               description={
@@ -164,7 +173,7 @@ export default function KbListPage() {
                 </Col>
               ))}
             </Row>
-            {!loading && visibleResources.length === 0 && (
+            {!loading && kbs.length > 0 && visibleResources.length === 0 && (
               <Empty description="没有匹配的资源，请调整搜索条件" />
             )}
           </>

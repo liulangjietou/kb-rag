@@ -35,7 +35,7 @@ docker build -t kb-rag-web .
 docker run -d --name kb-rag-web --network kb-rag-net -p 20002:8080 -e KB_SERVER_ORIGIN=http://kb-rag-server:20000 kb-rag-web
 ```
 
-镜像内的 nginx 提供静态文件，并把 `/api/` 转发到 `KB_SERVER_ORIGIN`。使用前请在服务端配置：
+镜像内的 nginx 以 gzip 压缩提供静态文件（`/api/` 不压缩，避免缓冲问答流），并把 `/api/` 转发到 `KB_SERVER_ORIGIN`。使用前请在服务端配置：
 
 - `CORS_ALLOWED_ORIGINS`：用户实际访问的管理台地址。
 - `TRUSTED_PROXY_CIDRS`：加上 nginx 容器所在网段，否则审计与限流看到的都是 nginx 的地址。

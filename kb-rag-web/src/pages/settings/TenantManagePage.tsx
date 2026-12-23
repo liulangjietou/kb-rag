@@ -19,6 +19,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import { createTenant, listTenants, renameTenant, updateTenantModelQuota, updateTenantStatus } from '../../api/tenant';
 import type { TenantSummary } from '../../api/types';
+import LoadFailure from '../../components/LoadFailure';
 import PageHeader from '../../components/PageHeader';
 import ModelPriceDrawer from './components/ModelPriceDrawer';
 import ModelUsageDrawer from './components/ModelUsageDrawer';
@@ -44,6 +45,7 @@ interface QuotaFormValues {
 export default function TenantManagePage() {
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<TenantSummary | null>(null);
@@ -57,6 +59,10 @@ export default function TenantManagePage() {
     setLoading(true);
     try {
       setTenants(await listTenants());
+      setLoadFailed(false);
+    } catch {
+      // 失败原因由请求层提示；这里只记录状态，已有数据继续保留。
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -205,7 +211,11 @@ export default function TenantManagePage() {
       }
       />
       <Card className="management-panel">
+      {loadFailed && (
+        <LoadFailure subject="租户列表" stale={tenants.length > 0} loading={loading} onRetry={load} />
+      )}
       <Table<TenantSummary>
+        locale={{ emptyText: loadFailed ? '加载失败，请重试' : undefined }}
         className="management-table"
         rowKey="tenant_id"
         loading={loading}

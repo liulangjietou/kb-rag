@@ -111,6 +111,10 @@ function apiError(body: unknown, status: number): EmployeeApiError {
     !revoked && (status >= 500 || status === 429), revoked);
 }
 
+function unreadableResponse(): EmployeeApiError {
+  return new EmployeeApiError('RESPONSE_UNREADABLE', '服务响应不完整，处理结果尚未确认，请重试。已提交的问题不会重复发送', true);
+}
+
 async function request<T>(path: string, method: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const cancellation = new AbortController();
   const abort = () => cancellation.abort();
@@ -121,6 +125,8 @@ async function request<T>(path: string, method: string, body?: unknown, signal?:
     const response = await fetch(`/api/v1${path}`, { method, headers: headers(), cache: 'no-store',
       body: body === undefined ? undefined : JSON.stringify(body), signal: cancellation.signal });
     const result = await response.json().catch(() => null);
+    // 请求已经到达服务端，只是回执读不出来：命令可能已受理，不能当作明确失败让用户重新提问。
+    if (response.ok && typeof result?.code !== 'string') throw unreadableResponse();
     if (!response.ok || result?.code !== 'OK') throw apiError(result, response.status);
     return result.data as T;
   } catch (error) {
@@ -147,8 +153,11 @@ export const employeeWorkspace = {
   delete: (appId: string, id: string) => request<void>(conversationPath(appId, id), 'DELETE'),
   history: (appId: string, id: string, beforeTurn = 2147483647, signal?: AbortSignal) =>
     request<EmployeeRun[]>(`${runPath(appId, id)}?before_turn=${beforeTurn}&limit=20`, 'GET', undefined, signal),
-  submit: (appId: string, id: string, requestId: string, query: string) =>
-    request<EmployeeRun>(runPath(appId, id), 'POST', { request_id: requestId, query }),
+  submit: async (appId: string, id: string, requestId: string, query: string): Promise<EmployeeRun> => {
+    const accepted = await request<unknown>(runPath(appId, id), 'POST', { request_id: requestId, query });
+    if (!validRun(accepted) || accepted.conversation_id !== id) throw unreadableResponse();
+    return accepted;
+  },
   run: (appId: string, id: string, runId: string, signal?: AbortSignal) =>
     request<EmployeeRun>(runPath(appId, id, runId), 'GET', undefined, signal),
   stop: (appId: string, id: string, runId: string) => request<EmployeeRun>(`${runPath(appId, id, runId)}/stop`, 'POST'),

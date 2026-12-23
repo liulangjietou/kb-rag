@@ -28,6 +28,7 @@ import type { MemoryLibrary, MemoryLibraryUpsertRequest } from '../../api/types'
 import { useAuth } from '../../auth/AuthContext';
 import { PERMISSIONS } from '../../auth/permissions';
 import ResourceMenu from '../../components/ResourceMenu';
+import LoadFailure from '../../components/LoadFailure';
 import PageHeader from '../../components/PageHeader';
 
 const PAGE_SIZE = 12;
@@ -43,6 +44,7 @@ export default function MemoryLibraryListPage() {
   const [page, setPage] = useState(1);
   const [keyword, setKeyword] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [upsertOpen, setUpsertOpen] = useState(false);
   const [editing, setEditing] = useState<MemoryLibrary | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -62,6 +64,10 @@ export default function MemoryLibraryListPage() {
       setLibraries(result.items);
       setTotal(result.total);
       setPage(result.page);
+      setLoadFailed(false);
+    } catch {
+      // 失败原因由请求层提示；这里只记录状态，已有数据继续保留。
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -134,8 +140,11 @@ export default function MemoryLibraryListPage() {
         }
       />
 
+      {loadFailed && (
+        <LoadFailure subject="记忆库列表" stale={libraries.length > 0} loading={loading} onRetry={() => load(page, keyword)} />
+      )}
       <Spin spinning={loading}>
-        {!loading && libraries.length === 0 ? (
+        {!loading && !loadFailed && libraries.length === 0 ? (
           <Empty
             description={
               canWrite

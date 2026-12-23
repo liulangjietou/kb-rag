@@ -5,6 +5,7 @@ import { useSearchParams } from 'react-router-dom';
 import { listEvalDatasets } from '../../api/evalDataset';
 import { listKnowledgeBases } from '../../api/kb';
 import type { EvalDataset, KnowledgeBase } from '../../api/types';
+import LoadFailure from '../../components/LoadFailure';
 import PageHeader from '../../components/PageHeader';
 import EvalCaseTab from './components/EvalCaseTab';
 import EvalDatasetTab from './components/EvalDatasetTab';
@@ -25,6 +26,9 @@ export default function EvalCenterPage() {
   const requestedTab = searchParams.get('tab');
   const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
   const [kbId, setKbId] = useState<string | null>(null);
+  const [kbsFailed, setKbsFailed] = useState(false);
+  const [kbsAttempt, setKbsAttempt] = useState(0);
+  const [datasetsFailed, setDatasetsFailed] = useState(false);
   const [datasets, setDatasets] = useState<EvalDataset[]>([]);
   const [datasetsLoading, setDatasetsLoading] = useState(false);
   const [currentDatasetId, setCurrentDatasetId] = useState<string | null>(null);
@@ -36,11 +40,12 @@ export default function EvalCenterPage() {
     listKnowledgeBases().then((list) => {
       if (!active) return;
       setKbs(list);
+      setKbsFailed(false);
       setKbId((prev) => list.some((kb) => kb.kb_id === requestedKb) ? requestedKb
         : list.some((kb) => kb.kb_id === prev) ? prev : list[0]?.kb_id ?? null);
-    });
+    }).catch(() => { if (active) setKbsFailed(true); });
     return () => { active = false; };
-  }, [requestedKb]);
+  }, [requestedKb, kbsAttempt]);
 
   useEffect(() => {
     if (requestedTab && ['dataset', 'cases', 'review', 'run'].includes(requestedTab)) setActiveTab(requestedTab);
@@ -57,8 +62,12 @@ export default function EvalCenterPage() {
       const result = await listEvalDatasets(kbId);
       if (request !== datasetRequest.current) return;
       setDatasets(result);
+      setDatasetsFailed(false);
       setCurrentDatasetId((previous) => result.some((dataset) => dataset.dataset_id === previous) ? previous
         : result.some((dataset) => dataset.dataset_id === requestedDataset) ? requestedDataset : null);
+    } catch {
+      // 失败原因由请求层提示；切换知识库后迟到的失败不影响当前页面。
+      if (request === datasetRequest.current) setDatasetsFailed(true);
     } finally {
       if (request === datasetRequest.current) setDatasetsLoading(false);
     }
@@ -67,6 +76,7 @@ export default function EvalCenterPage() {
   useEffect(() => {
     setCurrentDatasetId(null);
     setDatasets([]);
+    setDatasetsFailed(false);
     loadDatasets();
     return () => { datasetRequest.current += 1; };
   }, [kbId, loadDatasets]);
@@ -95,7 +105,13 @@ export default function EvalCenterPage() {
         }
       />
 
-      {!kbId ? (
+      {kbsFailed && (
+        <LoadFailure subject="知识库列表" stale={kbs.length > 0} onRetry={() => setKbsAttempt((value) => value + 1)} />
+      )}
+      {datasetsFailed && (
+        <LoadFailure subject="评测集列表" stale={datasets.length > 0} loading={datasetsLoading} onRetry={loadDatasets} />
+      )}
+      {!kbId ? !kbsFailed && (
         <Alert type="info" showIcon message="请先创建知识库后再使用评测中心" />
       ) : (
         <Tabs

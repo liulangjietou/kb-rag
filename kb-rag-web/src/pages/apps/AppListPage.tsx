@@ -8,6 +8,7 @@ import type { KbApp } from '../../api/types';
 import { useAuth } from '../../auth/AuthContext';
 import { PERMISSIONS } from '../../auth/permissions';
 import ResourceMenu from '../../components/ResourceMenu';
+import LoadFailure from '../../components/LoadFailure';
 import PageHeader from '../../components/PageHeader';
 import CreateAppModal from './components/CreateAppModal';
 import EditAppModal from './components/EditAppModal';
@@ -17,6 +18,7 @@ export default function AppListPage() {
   const [apps, setApps] = useState<KbApp[]>([]);
   const [keyword, setKeyword] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [editingApp, setEditingApp] = useState<KbApp | null>(null);
   const navigate = useNavigate();
@@ -29,6 +31,10 @@ export default function AppListPage() {
     try {
       const data = await listApps();
       setApps(data);
+      setLoadFailed(false);
+    } catch {
+      // 失败原因由请求层提示；这里只记录状态，已有数据继续保留。
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -72,10 +78,13 @@ export default function AppListPage() {
           value={keyword}
           onChange={(event) => setKeyword(event.target.value)}
         />
-        <Typography.Text type="secondary">共 {apps.length} 个应用</Typography.Text>
+        {!(loadFailed && apps.length === 0) && <Typography.Text type="secondary">共 {apps.length} 个应用</Typography.Text>}
       </div>
+      {loadFailed && (
+        <LoadFailure subject="应用列表" stale={apps.length > 0} loading={loading} onRetry={loadApps} />
+      )}
       <Spin spinning={loading}>
-        {!loading && apps.length === 0 ? (
+        {!loading && !loadFailed && apps.length === 0 ? (
           <Empty
             description={
               canWrite ? '还没有应用，点击右上角「新建应用」开始创建' : '还没有应用，如需创建请联系管理员'
@@ -120,7 +129,7 @@ export default function AppListPage() {
                 </Col>
               ))}
             </Row>
-            {!loading && visibleResources.length === 0 && (
+            {!loading && apps.length > 0 && visibleResources.length === 0 && (
               <Empty description="没有匹配的资源，请调整搜索条件" />
             )}
           </>

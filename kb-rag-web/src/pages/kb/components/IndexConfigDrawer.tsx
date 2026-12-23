@@ -196,11 +196,11 @@ export default function IndexConfigDrawer({ kbId, open, indexConfig, onClose, on
         // already has must be present here -- including the ones this drawer has no control for.
         split_strategy: values.split_strategy,
         split_semantic_drop_threshold:
-          values.split_strategy === 'embedding_semantic' ? values.split_semantic_drop_threshold : undefined,
+          values.split_strategy === 'embedding_semantic' ? values.split_semantic_drop_threshold ?? 0 : undefined,
         split_strategy_by_ext: fromSplitStrategyByExtRows(values.split_strategy_by_ext_rows),
-        // M14 section 4: only meaningful to the matching strategy, ignored by the others, but sent
-        // every time so the server keeps a coherent record instead of a half-updated object.
-        split_separator: values.split_separator?.trim() || undefined,
+        // 服务端把缺省视为「保留已存值」：界面上清空后必须发空串（上面的阈值发 0），才会真正恢复默认。
+        // 选了其他策略时输入框没有渲染，拿到的 undefined 正好表示不改。
+        split_separator: values.split_strategy === 'separator' ? values.split_separator?.trim() ?? '' : undefined,
         split_separator_is_regex: values.split_separator_is_regex,
         split_heading_level: values.split_heading_level,
         chunk_max_tokens: values.chunk_max_tokens,

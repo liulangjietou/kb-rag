@@ -77,6 +77,25 @@ describe('员工运行订阅', () => {
     await expect(employeeWorkspace.history('app', 'conv')).rejects.toMatchObject({ clearContent: true, retryable: false });
   });
 
+  it.each([
+    ['正文被截断', '{"code":"OK","data":{"run_'],
+    ['网关返回空正文', ''],
+    ['缺少业务码', '{}'],
+    ['运行信息不完整', JSON.stringify({ code: 'OK', data: { run_id: 'run' } })],
+    ['没有运行信息', JSON.stringify({ code: 'OK', data: null })],
+  ])('提交已到达服务端但%s时，按受理结果未知处理', async (_name, body) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status: 200 })));
+    await expect(employeeWorkspace.submit('app', 'conv', 'request_1', '问题'))
+      .rejects.toMatchObject({ code: 'RESPONSE_UNREADABLE', retryable: true, clearContent: false });
+  });
+
+  it('服务端明确拒绝时仍是不可重试的失败', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ code: 'INVALID_PARAM', message: '问题过长' }), { status: 400 })));
+    await expect(employeeWorkspace.submit('app', 'conv', 'request_1', '问题'))
+      .rejects.toMatchObject({ code: 'INVALID_PARAM', retryable: false });
+  });
+
   it('提交保持原始幂等标识和问题，网络异常不自动重发', async () => {
     const fetch = vi.fn().mockRejectedValue(new TypeError('offline'));
     vi.stubGlobal('fetch', fetch);

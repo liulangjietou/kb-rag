@@ -1469,6 +1469,11 @@ export interface FinalAnswerMetrics {
   evaluated_cases: number;
   judge_failed_cases: number;
   latency_p95_ms: number;
+  /** 应拒答的题中正确拒答的比例；null 表示没有这类题，缺省表示指标拆分之前的旧评测。 */
+  correct_refusal_rate?: number | null;
+  /** 可回答的题中被误拒的比例，空值含义同上。 */
+  false_refusal_rate?: number | null;
+  refusal_cases?: number;
 }
 
 /** One (value, optional Wilson 95% CI) metric point (M4b-CONTRACTS.md section 3.3). CI is present only for proportion-type metrics (recall/precision/hit_rate), not MRR/NDCG. */

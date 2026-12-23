@@ -198,6 +198,8 @@ export function useEmployeeConversation(appId: string, conversationId: string, o
       setPending(undefined);
       setConversation((previous) => previous ? { ...previous, active_run_id: isActiveRun(accepted) ? accepted.run_id : null,
         last_turn: Math.max(previous.last_turn, accepted.turn_no) } : previous);
+      // 历史页不订阅运行；在那里提问或重新生成后要回到最近页，才能看到新回答的进度。
+      setCursor(NEWEST);
       onChanged();
       if (conversation?.last_turn === 0 && conversation.title === '新对话') {
         const title = Array.from(command.query.trim()).slice(0, 45).join('');

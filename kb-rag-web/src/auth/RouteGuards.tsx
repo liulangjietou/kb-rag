@@ -1,10 +1,10 @@
-import { Result, Spin } from 'antd';
+import { Button, Result, Space, Spin } from 'antd';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 
 /** Blocks unauthenticated access to everything nested under it, redirecting to /login. */
 export function RequireAuth() {
-  const { token, initializing } = useAuth();
+  const { token, initializing, verificationFailed, retryVerification, logout } = useAuth();
   const location = useLocation();
 
   if (initializing) {
@@ -16,6 +16,22 @@ export function RequireAuth() {
   }
   if (!token) {
     return <Navigate to="/login" replace state={{ from: location }} />;
+  }
+  if (verificationFailed) {
+    // 此时不知道账号有哪些权限，放行只会显示一片“无权访问”，所以停在这里等用户重试。
+    return (
+      <Result
+        status="warning"
+        title="暂时无法读取账号信息"
+        subTitle="登录状态已保留。可能是网络中断或服务正在重启，请稍后重试。"
+        extra={(
+          <Space wrap>
+            <Button type="primary" onClick={retryVerification}>重试</Button>
+            <Button onClick={logout}>退出登录</Button>
+          </Space>
+        )}
+      />
+    );
   }
   return <Outlet />;
 }

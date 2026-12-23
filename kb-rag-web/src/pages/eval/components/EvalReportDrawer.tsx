@@ -38,6 +38,8 @@ const ANSWER_METRIC_ROWS = [
   { key: 'citation_correctness', label: '引用正确性（1-5）' },
   { key: 'citation_completeness', label: '引用完整性（1-5）' },
   { key: 'refusal_accuracy', label: '答/拒决策准确率' },
+  { key: 'correct_refusal_rate', label: '正确拒答率（应拒答的题）' },
+  { key: 'false_refusal_rate', label: '误拒率（可回答的题）' },
   { key: 'evaluated_cases', label: '有效答案 case' },
   { key: 'judge_failed_cases', label: '评判失败 case' },
   { key: 'latency_p95_ms', label: '生成 P95 时延' },
@@ -47,7 +49,8 @@ function formatAnswerMetric(run: EvalRun, key: (typeof ANSWER_METRIC_ROWS)[numbe
   const metrics = run.answer_metrics;
   if (!metrics) return '-';
   const value = metrics[key];
-  if (key === 'refusal_accuracy') return `${(value * 100).toFixed(1)}%`;
+  if (value === undefined || value === null) return '-';
+  if (key === 'refusal_accuracy' || key === 'correct_refusal_rate' || key === 'false_refusal_rate') return `${(value * 100).toFixed(1)}%`;
   if (key === 'latency_p95_ms') return `${value} ms`;
   if (key === 'evaluated_cases' || key === 'judge_failed_cases') return String(value);
   return value.toFixed(2);

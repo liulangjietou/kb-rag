@@ -25,3 +25,20 @@ export function setToken(token: string): void {
 export function clearToken(): void {
   localStorage.removeItem(TOKEN_STORAGE_KEY);
 }
+
+const expiryListeners = new Set<() => void>();
+
+/** 订阅“服务端已不认可当前会话”，返回取消订阅函数。 */
+export function onSessionExpired(listener: () => void): () => void {
+  expiryListeners.add(listener);
+  return () => { expiryListeners.delete(listener); };
+}
+
+/**
+ * 丢弃本地会话并通知界面。由路由守卫带着当前地址转去登录页，不整页跳转，
+ * 这样重新登录后能回到原来的页面。
+ */
+export function expireSession(): void {
+  clearToken();
+  expiryListeners.forEach((listener) => listener());
+}
