@@ -327,6 +327,7 @@ qwen-plus 约 40 token/s → 1482 ÷ 40 = 37 秒   ✓ 与反算的 37.4 秒吻�
 | 检索 | `RetrievalIndexContextResolver` 对可见版本集叠加裁剪（活跃集与快照冻结集**两条分支都裁**——发布冻结的是"哪些版本作答"，从不冻结"谁能看见"，发布后改密的文档必须同步从已发布应用消失）：`visibility=RESTRICTED` 的文档，仅当调用者角色集 ∩ 该文档 ACL 非空才保留。**开放 API 调用一律滤掉 RESTRICTED 文档** —— 终端用户没有角色，发布应用不该成为密级旁路 |
 | 文档内容读取 | `KbResourceGuard`（M16 交付时名为 `KbScopeGuard`）新增 `requireDocumentContentAccess(docId)`：库范围校验之后叠加 ACL 判定；全范围短路（`unrestrictedKbScope`）**不豁免文档 ACL** —— kb_scope_all 说的是"哪些库"，不回答"库内哪份文档"，超管例外唯一豁免路径是持有 `doc:review` 码（能改密级的人藏不住内容） |
 | 列表 | 文档列表不藏行（§3.2 论证），行上带 `restricted` 布尔与"无权查看内容"态；切片列表/预览走内容读取判定 |
+| 带出原文的其他接口 | 重新解析、待复核标注走 `requireDocumentContentAccess`；分片编辑/启停/合并/拆分走 `requireChunkContentAccess`；图谱实体来源与评测草稿生成用检索的裁剪规则过滤（2026-12-23 补齐） |
 
 - 无缓存：ACL 判定是每文档一次内存集合交集，重查询只多一次按 doc_id 的索引查（`idx_doc`），检索路径按候选文档批量一次查完 —— 过期的密级比慢 5ms 贵得多。
 
@@ -349,6 +350,9 @@ qwen-plus 约 40 token/s → 1482 ÷ 40 = 37 秒   ✓ 与反算的 37.4 秒吻�
 - `@AuditedOperation(module, action, targetType)` 注解 + `OperationAuditAspect`（`@Around`）：成功返回后取 `UserContextHolder` 主体、路径变量/返回值中的业务 id（SpEL 取 target id，注解里声明表达式）、`HttpServletRequest` 的 client ip 与 requestId，`@Async` 落库 —— 主体信息在请求线程取完再交给 executor（§M15-4.4 的边界纪律）。
 - 失败的写操作**不记**：审计回答"谁改了什么"，改失败什么都没变，全记会让表体积翻几倍而检索价值为零；安全侧的失败尝试已有登录审计与 403 日志。
 - 覆盖面：kb / document / governance / annotation / dict / eval / app / apikey / user / role / tenant / system config 的全部写端点（POST/PUT/DELETE），预计 ~90 处注解；`detail` 只存业务 id 与摘要字段，**绝不存请求体原文**（口令、文档内容都从这里过）。
+- 覆盖面由 `AuditedEndpointCoverageTest` 保证：管理端写接口要么带注解，要么在该测试中按「其他审计负责」「员工本人操作」「不改数据」
+  三类登记。数据源、导入映射、图谱、检索反馈、质量问题与修改密码此前遗漏，2026-12-23 补齐。
+- 来源地址由 `ClientIpResolver` 解析，只有请求来自 `TRUSTED_PROXY_CIDRS` 时才采用 `X-Forwarded-For`。
 - 保留期清理：复用洞察表清理任务的调度位置，按 `idx_created_at` 批删。
 
 ## 8. kb-rag-web 汇总

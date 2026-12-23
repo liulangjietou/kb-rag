@@ -12,6 +12,11 @@
 
 ### Added
 
+- **发布门禁中断收尾**：server 在门禁评测期间重启后，停在「门禁中」的版本会自动变为需要人工确认，可以重新发布。新配置键
+  `GATE_RECOVERY_ENABLED`（默认 `true`）、`GATE_RECOVERY_INTERVAL_MS`（默认 `60000`）。多实例部署必须关闭。无 Flyway。
+- **正式版多库回放**：`eval-suites/enterprise-v1` 新增 9 道回放题与 `replay_released_app.py`，通过开放 API 检查已发布应用的
+  路由、引用来源、版本隔离与答案要点。CI 新增评测套件校验与工具单测。
+
 - **索引任务中断续跑**：server 重启后，停在「处理中」的文档会自动续跑，**升级后首次启动会处理历史遗留的文档并产生模型
   调用费用**。新配置键 `INDEX_RECOVERY_ENABLED`（默认 `true`）、`INDEX_RECOVERY_INTERVAL_MS`、
   `INDEX_RECOVERY_TIMEOUT_MINUTES`、`INDEX_RECOVERY_BATCH_SIZE`、`INDEX_MAX_INTERRUPTIONS`。多实例部署必须关闭。含 Flyway V36。
@@ -29,6 +34,13 @@
 
 ### Changed
 
+- **授权受操作者自身权限限制**：不能授出自己没有的权限和知识库范围，不能操作权限高于自己的账号，也不能取消自己的管理权限。
+  内置超级管理员不受影响；**由自定义的受限管理员维护授权的部署，升级后部分操作会返回 403**，请改由超级管理员操作。
+- **空正文文档显示为解析失败**，此前显示就绪但检索不到。升级后只影响新处理的文档。
+- **评测分数口径变化**：检索指标不再计入没有标准证据的拒答题，含这类题的评测集分数会上升，**与升级前的报告不能直接比较**，
+  建议升级后重跑一次基线。检索门禁的有效题数也不再计入它们，可能低于 `GATE_MIN_CASES`。
+- OpenAPI 升至 `0.31.0-grant-boundary`：`FinalAnswerMetrics` 增加三个拒答字段；补充授权、内容权限与重新解析的拒绝条件。
+
 - **中间件端口默认只绑定 `127.0.0.1`**：此前监听所有网卡，而 lite 模式的 Elasticsearch 没有鉴权，同网段即可读取全部正文。
   分机部署需设置 `KB_BIND_ADDRESS` 并配合防火墙，**不设置会导致 server 连不上中间件**。
 - **默认值变化**：`KB_CACHE_PROVIDER` 由 `redis` 改为 `local`；`REGISTRATION_HMAC_KEY` 默认为空，未配置时邮箱注册关闭；
@@ -41,6 +53,11 @@
   既有知识库保持原配置，升级零操作。
 
 ### Fixed
+
+- **并发处理同一文档可能丢失内容、发布快照失败后残留索引、已发布版本在文档全部移除后回落到实时知识库**，升级零操作。
+- **审计归档在同一秒内完成两批时，前一批会被覆盖**：新归档的文件名增加批次编号；已经被覆盖的记录无法恢复。
+- **web 镜像没有压缩静态资源**：首次打开要下载约 2 MB，现在约 340 KB。自行维护 nginx 配置的部署请参照
+  `kb-rag-web/nginx.conf.template` 开启 gzip，并对 `/api/` 保持关闭，否则会缓冲问答流。
 
 - **server README 的容器启动命令会启动失败**：`docker run --env-file` 不解析引号，`.env` 中带引号的定时表达式被原样传入；
   该命令还会让 `.env` 里的 `WEB_IMPORT_RENDER_ENABLED=true` 覆盖镜像设置。命令已订正，部署 README 新增

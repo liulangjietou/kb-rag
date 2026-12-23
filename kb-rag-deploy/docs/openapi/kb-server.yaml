@@ -306,10 +306,21 @@ info:
 
     ③外部数据源与站点凭据的 secret 可加密存储；④补登既有端点 `PUT /api/v1/documents/{docId}/tags`。
 
+
     均无请求参数变化。
 
+
+    0.31.0-grant-boundary 增量：①授予角色、权限与知识库范围不能超出操作者自己的范围，也不能操作权限更高的
+
+    账号（403）；②`FinalAnswerMetrics` 增 `correct_refusal_rate`、`false_refusal_rate`、`refusal_cases`；
+
+    ③重新解析、分片编辑与待复核标注要求受限文档的内容权限，处理中的文档拒绝重新解析；④检索指标不再计入
+
+    没有标准证据的题。
+
+
     '
-  version: 0.30.0-resilience
+  version: 0.31.0-grant-boundary
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0
@@ -1105,7 +1116,7 @@ paths:
       tags:
       - rbac
       summary: 删除账号（USER_MANAGE）
-      description: 不允许删除自己；删除同时清理角色关联并吊销该账号的会话。
+      description: 不允许删除自己，也不允许删除权限高于自己的账号（403）；删除同时清理角色关联并吊销该账号的会话。
       responses:
         '200':
           description: 已删除
@@ -1127,7 +1138,7 @@ paths:
       tags:
       - rbac
       summary: 启用/停用账号（USER_MANAGE）
-      description: 不允许停用自己；停用即刻吊销该账号已签发的会话。
+      description: 不允许停用自己，也不允许操作权限高于自己的账号（403）；停用即刻吊销该账号已签发的会话。
       requestBody:
         required: true
         content:
@@ -1155,7 +1166,8 @@ paths:
       tags:
       - rbac
       summary: 全量替换用户角色（USER_MANAGE）
-      description: 提交完整集合而非增删差异；改完立即失效该账号的权限缓存。不允许改自己的角色。
+      description: 提交完整集合而非增删差异；改完立即失效该账号的权限缓存。新增的角色不能超出操作者自己的权限与知识库范围，也不能操作权限高于自己的账号，
+        违反返回 403；改自己的角色时不能失去用户管理或角色管理权限，违反返回 400。
       requestBody:
         required: true
         content:
@@ -1254,6 +1266,7 @@ paths:
       tags:
       - rbac
       summary: 新建角色（ROLE_MANAGE）
+      description: 不能授予操作者自己没有的权限，或自己范围之外的知识库，违反返回 403。
       requestBody:
         required: true
         content:
@@ -1959,7 +1972,7 @@ paths:
       tags:
       - rbac
       summary: 修改角色（ROLE_MANAGE）
-      description: 权限集合与库范围都是全量替换；应用范围显式提交时在同一事务内替换，旧客户端整体省略时保留。code 只在创建时读取，更新时忽略。并发修改失败时拒绝覆盖授权。
+      description: 权限集合与库范围都是全量替换；应用范围显式提交时在同一事务内替换，旧客户端整体省略时保留。code 只在创建时读取，更新时忽略。并发修改失败时拒绝覆盖授权。新增的权限与知识库不能超出操作者自己的范围，违反返回 403；不能取消自己的管理权限，违反返回 400。
       requestBody:
         required: true
         content:
@@ -2909,7 +2922,8 @@ paths:
       - parse-preview
       summary: 按清洗规则重解析（预览用）
       description: 'M3-CONTRACTS.md §3.4：body 可选 `clean_rules` 覆盖，仅本次预览生效， 不修改知识库级配置；重解析完成后返回最新预览，文档保持/回到
-        PENDING_CONFIRM。 '
+        PENDING_CONFIRM。处理中的文档返回 400。受限文档需要内容权限，
+        否则返回 403。 '
       requestBody:
         required: false
         content:
@@ -2925,6 +2939,8 @@ paths:
                 $ref: '#/components/schemas/DocumentPreviewResult'
         '400':
           $ref: '#/components/responses/InvalidParam'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/documents/{docId}:
@@ -3815,7 +3831,7 @@ paths:
       tags: [graph]
       summary: 实体来源分片下钻
       description: 'M7-CONTRACTS.md §0.10：简化行（非 RetrievalNode），上限 100 行；被禁用分片以
-        enabled:false 返回而非隐藏——下钻页的用途正是解释"为什么图路没召回它"。'
+        enabled:false 返回而非隐藏——下钻页的用途正是解释"为什么图路没召回它"。调用者无权读取的受限文档不返回。'
       responses:
         '200':
           description: 来源分片列表
@@ -11790,7 +11806,7 @@ components:
     FinalAnswerMetrics:
       type: object
       nullable: true
-      description: M21 最终答案质量聚合指标；评分维度为 1-5，refusal_accuracy 为 0-1
+      description: M21 最终答案质量聚合指标；评分维度为 1-5，拒答相关比例为 0-1
       properties:
         score:
           type: number
@@ -11819,6 +11835,19 @@ components:
           type: integer
         latency_p95_ms:
           type: integer
+        correct_refusal_rate:
+          type: number
+          format: double
+          nullable: true
+          description: 应拒答的题中正确拒答的比例；没有这类题或旧 run 为 null
+        false_refusal_rate:
+          type: number
+          format: double
+          nullable: true
+          description: 可回答的题中被误拒的比例；没有这类题或旧 run 为 null
+        refusal_cases:
+          type: integer
+          description: 参与统计的应拒答题数
     AnswerEvaluationSummary:
       type: object
       nullable: true

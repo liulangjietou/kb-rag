@@ -1,8 +1,8 @@
 # kb-rag 架构文档
 
 
-> 版本：v3.4（发布快照保留正文、召回并行与故障降级、索引任务中断续跑、第三方凭据加密、内网防护补强，2026-12-22；v3.3 基线 = 父子分片约束覆盖 `split_strategy_by_ext`、索引配置 PUT 补收扩展名覆盖与语义阈值，2026-11-27；v3.2 基线 = 文档对齐：数据模型补登 Flyway V26–V34、切分策略补 `embedding_semantic` / `table_row` 与按扩展名覆盖、端口与表数按代码实测订正，2026-11-27；v3.1 基线 = v3.0 + 权限缓存抽出端口、随 cache.provider 与会话同步切换，多副本部署由此就绪，2026-09-03；v3.0 基线为控制台会话底座换 Sa-Token，其余历史见 Git）
-> 日期：2026-12-22
+> 版本：v3.5（授权边界与内容权限补齐、按文档串行构建、门禁中断收尾、拒答指标、前端按路由拆包，2026-12-23；v3.4 基线 = 发布快照保留正文、召回并行与故障降级、索引任务中断续跑、第三方凭据加密、内网防护补强，2026-12-22；v3.3 基线 = 父子分片约束覆盖 `split_strategy_by_ext`、索引配置 PUT 补收扩展名覆盖与语义阈值，2026-11-27；v3.2 基线 = 文档对齐：数据模型补登 Flyway V26–V34、切分策略补 `embedding_semantic` / `table_row` 与按扩展名覆盖、端口与表数按代码实测订正，2026-11-27；v3.1 基线 = v3.0 + 权限缓存抽出端口、随 cache.provider 与会话同步切换，多副本部署由此就绪，2026-09-03；v3.0 基线为控制台会话底座换 Sa-Token，其余历史见 Git）
+> 日期：2026-12-23
 > 作者：RichardFyoung / Claude
 >
 > **文档定位**：本文描述系统的实际实现架构（以代码为准），与以下文档互补——
@@ -230,10 +230,11 @@ kb-api ──► kb-app ──► kb-domain ──► kb-common
 |---|---|---|
 | `IndexSyncCompensationService` | fixedDelay 30s | 扫 FAILED + 超时 PENDING 同步行，按物理索引分组幂等重放 |
 | `IndexRecoveryService` | fixedDelay 60s | 续跑因进程中断而停住的解析、索引、重建与回滚（`INDEX_RECOVERY_*`） |
+| `ReleaseGateService` | fixedDelay 60s | 把因进程中断停在 `GATING` 的版本记为 `LOG_ONLY`，不重跑（`GATE_RECOVERY_*`） |
 | `EvalRunCompensationService` | fixedDelay 5min | 扫超过 `kb.eval.stuck-timeout-minutes`(120) 没动过的 PENDING/RUNNING 评测 run，改判 FAILED；**只改判不重跑**（`execute` 插 case 行前不清旧行，重跑会翻倍污染指标），且走 wrapper update 不走 `updateById`（不碰乐观锁版本，被早收的慢 run 自己那次写入仍能落地） |
 | `AlertEvaluator` | fixedDelay 60s | 任务连续失败 / 降级率 / 双写积压三类触发 + 静默期 |
 | `ApiAuditArchiveService` | cron 03:30 | 审计日志归档 MinIO → 分批物理删除 |
-| `AppSnapshotRetentionService` | cron 04:15 | SUPERSEDED 版本快照按保留数清理（RELEASED 永不清理） |
+| `AppSnapshotRetentionService` | cron 04:15 | SUPERSEDED 版本快照按保留数清理（RELEASED 永不清理），并重试删除创建或清理未完成的快照索引 |
 | `WebSourceService` / `ExtSourceService` | cron 02:30 / 03:00 | 按源同步网页与外部连接器内容；模型消费显式归属知识库租户 |
 | `ModelUsageService` | cron 每小时 05 分 | 将超时 RESERVED 预占保守结算为 estimated；乐观锁保证多实例重复扫描安全 |
 
@@ -370,9 +371,12 @@ Vite 8 + React 18 + TypeScript 6 + Ant Design 5 + react-router-dom 7 + axios；l
 | `/eval` | 评测中心（数据集 / case 标注 / 证据复核 / 运行报告四 tab） |
 | `/settings` | 系统设置（模型状态 / ik 词典 / API Key / 审计 / 告警 / 导入映射） |
 
+除登录、注册、首页、改密与无权限页外，页面都按路由懒加载，由 `PageOutlet` 统一提供加载占位与错误边界：某个页面加载失败时
+只影响内容区，导航仍可使用。读取账号信息时只有 401 视为登录失效，网络错误与 5xx 保留登录状态并提供重试。
+
 ### 5.3 与后端的四条通道
 
-1. `api/request.ts`：axios 主通道，`baseURL=/api/v1`，Bearer 注入、401 统一跳登录、`unwrap` 拆信封。
+1. `api/request.ts`：axios 主通道，`baseURL=/api/v1`，会话头 `satoken` 注入、`unwrap` 拆信封。401 只使当前会话失效并由 `RequireAuth` 跳转登录，不整页刷新；已退出会话迟到的 401 忽略。
 2. `api/chatStream.ts`：SSE 驱动用原生 fetch（刻意绕过 401 拦截器），同时服务问答调试（JWT）与 API 调试 tab（API Key）。
 3. `api/publicApi.ts`：API Key 直连对外端点，429 读 Retry-After。
 4. `api/mcp.ts`（M20）：MCP 调试页仿 publicApi.ts 绕过共享 axios 实例直连 fetch——粘贴的 Key 不是管理台 JWT，401/429 正是页面要观察的对象。
@@ -397,7 +401,7 @@ Vite 8 + React 18 + TypeScript 6 + Ant Design 5 + react-router-dom 7 + axios；l
 | `scripts/benchmark.sh` | 纯 bash+curl 压测（P50/P95/P99），验收口径 P95<2s；`seed-bench.py` 零 Key 直灌 10 万分片种子数据 |
 | `demo/` | 4 篇原创文档（md/docx/pdf/xlsx 各一，字节级可复现生成）+ `eval-cases.json`（10 条，含文档级锚定图片 case，按文件名+content_hash 关联导入） |
 | `mappings/` | 聊天记录列名映射模板分发（memotrace 等） |
-| `docs/` | 需求文档、M1-M26 契约与专题文档、OpenAPI（`kb-server.yaml` 0.30.0-resilience / `kb-parser.yaml` 0.14.0-m14）、持久化调度投入决策、备份恢复手册、本文档与 `FLOWS.md`；调用方接入文档另见主仓 `docs/MCP接入指南.md` |
+| `docs/` | 需求文档、M1-M26 契约与专题文档、OpenAPI（`kb-server.yaml` 0.31.0-grant-boundary / `kb-parser.yaml` 0.14.0-m14）、持久化调度投入决策、备份恢复手册、本文档与 `FLOWS.md`；调用方接入文档另见主仓 `docs/MCP接入指南.md` |
 
 ---
 
@@ -437,6 +441,10 @@ Vite 8 + React 18 + TypeScript 6 + Ant Design 5 + react-router-dom 7 + axios；l
 - **MCP 是第二种 transport，不是第二种身份**（M20/M22）：两个 MCP 路径先经专用 Origin 白名单过滤，再进入既有 `kb-sk-*` / `kb-mk-*` 鉴权、授权范围、限流与审计管线；无新增凭据面。旧版协议错误保持 HTTP 200，现代版按规范使用 400/404，401/429 仍为 REST 信封（见 §3.9）。
 - **Prompt 注入四防线**：①生成/judge prompt 固定分隔符包裹资料原文；②LLM 切分输出强校验（非法降级按长度切）；③路由白名单交集裁决；④改写结果仅作检索词。
 - **服务端出站请求的防护**：`UrlGuard` 在登记时校验一次，并作为 OkHttp 的 DNS 解析器在每次建立连接时再校验一次，连接只使用通过校验的地址。网页抓取拒绝全部内网与保留网段；外部数据源默认允许内网对象存储（`EXT_SOURCE_ALLOW_INTERNAL_ADDRESS`），但云厂商元数据地址始终拒绝。JS 渲染与 HTTP 代理场景不经过这个解析器，需靠出站网络策略隔离。
+- **能管理授权不等于能授出任意权限**：`RoleGrantGuard` 限制操作者只能授出自己拥有的权限与知识库范围、不能操作权限更高的
+  账号、不能取消自己的管理权限。没有它时，`user:manage` 和 `role:manage` 都等价于超级管理员。规则见 M15 契约 §3.2。
+- **带出原文的接口一律校验文档授权**：除预览与检索外，重新解析、分片编辑、待复核标注、图谱实体来源与评测草稿也会返回原文，
+  清单见 M16 契约 §5.2。
 - **第三方凭据加密**：设置 `KB_CREDENTIAL_ENCRYPTION_KEY` 后，对象存储密钥与站点凭据以 AES-256-GCM 加密入库，启动时自动加密历史明文。密钥格式错误时拒绝启动；缺失或不匹配时读取报错，不会把密文当成密码发出去。它防的是数据库或备份单独泄露，防不住同时拿到环境变量的人。
 - **中间件端口默认只绑定本机**：compose 发布的端口统一以 `KB_BIND_ADDRESS`（默认 `127.0.0.1`）为前缀，由 `validate_config.py` 强制。lite 模式的 Elasticsearch 没有鉴权，绑定到所有网卡等于公开全部正文。
 - 解析侧基线：magic number 校验、zip-slip/炸弹、XXE（defusedxml）、SSRF（解析期零出站）；前端零 `dangerouslySetInnerHTML`；聊天导入默认脱敏（手机号/身份证/银行卡 16-19 位）；审计 query 无条件脱敏；MinIO 私有桶 + 限时预签名 URL。
@@ -455,6 +463,8 @@ Vite 8 + React 18 + TypeScript 6 + Ant Design 5 + react-router-dom 7 + axios；l
 | 事务内触发异步读不到未提交行 | `afterCommit` 提交管线（仅 2 处，模式统一） |
 | 双写部分失败 | 先写 PENDING 同步行再调引擎；30s 补偿扫描按物理索引重放 |
 | 进程中断留下半成品 | 进程内登记在处理的版本，扫描时把没有进展又未登记的重新提交；重复执行由先写后删保证幂等 |
+| 同一文档并发构建 | `IndexTaskDispatcher` 按文档依次执行；每次构建使用独立的分片 id，失败只撤回本次写入 |
+| 索引建好而事实源未登记 | 发布快照先登记后复制，未完成的由每日任务按登记清理 |
 | 远程模型调用占用事务 | 分片编辑、合并、拆分先算向量再开事务 |
 | 删除留空洞 vs 重复 | 先写后删（新引擎文档事务内写、旧文档删除挂 afterCommit）：回滚宁留可见重复、不留补偿看不见的空洞 |
 | 回填与在线写竞态 | 双目标写入期 + updated_at 水位二次校验补写 |

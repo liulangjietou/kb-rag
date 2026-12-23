@@ -115,6 +115,10 @@
 - 域账号无 `password_hash`，重置密码端点对其拒绝，管理台也不给入口 —— 凭据在域里，本地轮换只会造出第二个被静默忽略的秘密。
 - **停用与删除自己被服务端拒绝**（`requireNotSelf`），管理台同步不给入口 —— 把自己锁在控制台外没有恢复路径。
 - `username` 不可改：会话令牌与每一行审计都写在它上面，改名会让账号与自己的历史失联。
+- **授权边界**（`RoleGrantGuard`，2026-12-23 补齐）：`user:manage` 只决定能否打开授权界面。新授予的角色，其权限与知识库范围必须在
+  操作者自己的范围内；重置密码、改角色、停用、删除、移户不能作用于权限高于自己的账号，违反返回 403。操作者可以给自己改角色，
+  但不能因此失去 `user:manage` 或 `role:manage`，违反返回 400。加上不能停用和删除自己，执行操作的管理员始终保留管理能力。
+  系统初始化与目录登录自动开户没有控制台操作者，不受此限制。
 - 停用即刻吊销该账号全部会话（`tokenStore.revokeAll`）；否则运维锁人之后账号还能再工作一整个令牌有效期。
 
 ### 3.3 角色（RoleController，`/api/v1/roles`，类级 `role:manage`）
@@ -124,6 +128,8 @@
 - `POST/PUT` body：`{code, name, description?, kb_scope_all, kb_ids, permission_codes}`；`kb_scope_all=true` 时 `kb_ids` 必须为空数组（保留旧集合会在下次收窄时悄悄复活）。
 - `builtin=1` 的角色：`code` 不可改、`DELETE` 拒绝。
 - 任何角色定义或库范围变更 → `PrincipalResolver.evictAll()`。
+- 新建与修改角色受同一授权边界约束，修改时只检查**新增**的权限与知识库，因此改名称不要求操作者拥有该角色的全部权限。
+  应用范围不检查：角色管理员可以在自己不使用应用的情况下为员工分配应用范围。
 
 > **角色行带 `tenant_id`（M16 后修复补齐）**：M15 定稿时还没有租户层，角色的身份就是 `code`，返回体里没有归属信息也不会有歧义。M16 之后不成立了——`TenantService#copyBuiltinRoles` 建租户时会照抄五个内置角色，于是 `SUPER_ADMIN`、`KB_ADMIN`、`EDITOR`、`REVIEWER`、`VIEWER` 每个租户各有一份，**`code` 与 `name` 都相同，只有 `role_id` 与 `tenant_id` 不同**；而 `t_kb_role` 是 `KbTenantLineHandler.OPERATOR_UNFENCED_TABLES` 的两张表之一，持 `tenant:manage` 的平台运维读它不带租户条件（M16 §1.3 的既定放行，否则建了租户就没人能给它授第一个角色）。`RoleResponse` 因此补 `tenant_id`：**这不是新的隔离手段，隔离本来就在围栏那一层，缺的是让跨租户读到的结果可辨识**。控制台角色管理页据此在持 `tenant:manage` 时多渲染一列"所属租户"，其余账号看到的本就只有自己租户那一份，不渲染该列。`SaveRoleRequest` 不收这个字段，归属不由请求体定：普通租户的调用方由行级围栏在 `INSERT` 时补列，平台运维走的是放行分支、围栏不参与，落库取 `V17__tenant_doc_acl_audit.sql` 给该列写的 `DEFAULT 'tnt_default0000000'`——也正是这类账号自己所在的租户（`tenant:manage` 只发给默认租户超管）。
 
@@ -134,6 +140,8 @@
 | 无会话 / 会话失效 / 账号已停用 | 401 `UNAUTHORIZED` |
 | 缺功能权限码 | 403 `FORBIDDEN`，message `permission required: a or b` |
 | 库不在数据范围内 | 403 `FORBIDDEN`，message `knowledge base outside your data scope: {kbId}` |
+| 授出自己没有的权限或范围、操作权限更高的账号 | 403 `FORBIDDEN`，message 列出缺少的权限码或知识库 |
+| 取消自己的管理权限 | 400 `INVALID_PARAM` |
 
 **为什么是 403 不是 404**：藏在 404 后面泄露更少，但会让每一张"我看不到这个库"的工单都与坏链接无法区分；库名不是秘密，库的内容才是。（`AccessGuard` Javadoc 同款论证。）
 
